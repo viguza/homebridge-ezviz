@@ -9,6 +9,10 @@
       "./node_modules/@types",
       "./src/types"
     ],
+    "types": [
+      "node",
+      "jest"
+    ],
     "rootDir": "src",
     "outDir": "dist",
     "module": "NodeNext",
