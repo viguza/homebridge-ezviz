@@ -80,14 +80,14 @@ export class IPCamera {
 
     const rtspUrl = getRtspUrl(accessory.context.device);
     // A permanent connection would drain a battery, and EZVIZ's doorbells and peepholes
-    // are mostly battery powered too, so only regular IP cameras get one for this.
-    const fastLiveView = Boolean(this.platform.config.fastLiveView)
-      && accessory.context.device.Type === DeviceTypes.IPC;
+    // are mostly battery powered too, so only regular IP cameras keep one open.
+    const alwaysOn = accessory.context.device.Type === DeviceTypes.IPC
+      && Boolean(getCameraLocalIp(accessory.context.device));
     // One connection per camera, shared by live view, snapshots and HKSV recording.
-    const streamBuffer = hksvEnabled || fastLiveView
-      ? new HksvPrebuffer(rtspUrl, accessory.context.device.Name, this.platform.log, fastLiveView)
+    const streamBuffer = hksvEnabled || alwaysOn
+      ? new HksvPrebuffer(rtspUrl, accessory.context.device.Name, this.platform.log, alwaysOn)
       : undefined;
-    if (fastLiveView) {
+    if (alwaysOn) {
       streamBuffer?.start().catch((error) => {
         this.platform.log.error(`Failed to start the stream buffer for ${accessory.context.device.Name}:`, error);
       });

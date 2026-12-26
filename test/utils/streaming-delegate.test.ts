@@ -184,7 +184,8 @@ describe('StreamingDelegate snapshots', () => {
 
   test('uses the buffered keyframe without opening the camera', async () => {
     const { grabs } = mockSnapshots(async () => ({ stdout: live }));
-    const buffer = { videoCodec: 'h264', getLatestKeyframe: () => Buffer.from('keyframe') } as unknown as HksvPrebuffer;
+    const buffer = { videoCodec: 'h264', isReady: () => true, waitUntilReady: async () => true, getLatestKeyframe: () => Buffer.from('keyframe'),
+    } as unknown as HksvPrebuffer;
     const delegate = new StreamingDelegate(hap, device, createLog(), undefined, buffer);
 
     expect(String(await request(delegate))).toBe('buffered');

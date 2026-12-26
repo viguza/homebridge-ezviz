@@ -116,7 +116,6 @@ Add the following to your Homebridge `config.json` file:
 | `cameras` | array | No | Array of camera configurations |
 | `plugs` | array | No | Array of smart plug configurations |
 | `enableHksv` | boolean | No | Enables HomeKit Secure Video recording for every camera (default: false). Requires a HomeKit Hub (Apple TV/HomePod) and iCloud+ storage; runs a continuous background ffmpeg prebuffer process per camera |
-| `fastLiveView` | boolean | No | Keeps a stream open to each regular IP camera (not battery cameras or doorbells) so live view and snapshots appear almost instantly (default: false). Uses constant network traffic and one background ffmpeg process per camera. With `enableHksv`, cameras that are recording get this either way |
 | `motionPollInterval` | number | No | Seconds between checks of each camera's alarm history, the fallback for motion alerts that MQTT push doesn't deliver (default: 30, range 5–300). Lower values catch those alerts sooner but make one more request to EZVIZ's cloud per camera each time |
 
 ### Camera Configuration
@@ -181,7 +180,11 @@ The plugin ships ffmpeg through the `ffmpeg-for-homebridge` package, which downl
 - Or install ffmpeg on the system (for example `sudo apt install ffmpeg` or `brew install ffmpeg`)
 
 #### Live View or Snapshots Are Slow to Appear
-A video stream can only start on a full picture (a keyframe), and cameras often send one only every few seconds, so each live view and snapshot has to wait for the next one. Set `fastLiveView` to `true` to keep the latest one ready. If the EZVIZ app or the camera's web page lets you change the I-frame interval, a shorter one (1 second) also helps without it
+The plugin keeps a stream open to each regular IP camera so live view and snapshots can start right away. For the first few seconds after a restart or a camera reconnecting, they have to wait for the camera instead.
+
+If the connection drops, an open live view closes and has to be reopened, and the plugin reconnects on its own. If the camera also streams to an NVR or another app over RTSP and one of them stops working, the camera may have reached its connection limit. Please report the model if that happens.
+
+Battery cameras, doorbells and peepholes don't get this, since a permanent connection would drain them (`enableHksv` does open one while recording is on). For those, each view waits for the camera to connect and send its next full picture. If the camera lets you change the I-frame interval, a shorter one (1 second) helps
 
 #### Motion Is Detected Late
 Motion normally arrives in real time over EZVIZ's MQTT push service, with a poll every 30 seconds as a fallback (adjustable with `motionPollInterval`, down to 5 seconds). Look for `MQTT push connected — real-time alerts active` in the log at startup. If it's missing, or the motion log lines show `(poll)` instead of `(MQTT)`, only the fallback is working; enable Debug mode and check the `MQTT` log lines to see why.

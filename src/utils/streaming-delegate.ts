@@ -96,9 +96,12 @@ export class StreamingDelegate implements CameraStreamingDelegate {
       });
 
     // Learn the camera's codec up front so the first live view doesn't wait on it.
-    this.detectVideoCodec().catch(() => {
-      // skip: prepareStream retries the probe
-    });
+    // An always-on stream buffer reports it without a second connection to the camera.
+    if (!streamBuffer?.alwaysOn) {
+      this.detectVideoCodec().catch(() => {
+        // skip: prepareStream retries the probe
+      });
+    }
 
     // Check which audio codecs this ffmpeg supports
     getCodecsOutput(this.videoProcessor)
@@ -176,14 +179,22 @@ export class StreamingDelegate implements CameraStreamingDelegate {
 
   /** Grabs a frame over RTSP, sharing one connection between simultaneous requests. */
   private grabLiveSnapshot(): Promise<Buffer> {
-    this.liveGrab ??= getSnapshot(getRtspUrl(this.deviceData)).finally(() => {
-      this.liveGrab = null;
-    });
+    this.liveGrab ??= getSnapshot(getRtspUrl(this.deviceData))
+      .then((image) => {
+        this.streamBuffer?.retryNow();
+        return image;
+      })
+      .finally(() => {
+        this.liveGrab = null;
+      });
     return this.liveGrab;
   }
 
   /** Decodes the stream buffer's latest keyframe, or returns null if that isn't possible. */
   private async getBufferedSnapshot(request: SnapshotRequest): Promise<Buffer | null> {
+    if (!await this.streamBuffer?.waitUntilReady()) {
+      return null;
+    }
     const keyframe = this.streamBuffer?.getLatestKeyframe();
     if (!keyframe) {
       return null;
@@ -201,24 +212,29 @@ export class StreamingDelegate implements CameraStreamingDelegate {
    * snapshot too, so a slow one is felt there as well as on the camera tiles.
    */
   private async takeSnapshot(request: SnapshotRequest): Promise<{ image: Buffer; source: string }> {
-    const buffered = await this.getBufferedSnapshot(request);
-    if (buffered) {
-      return { image: buffered, source: 'stream buffer' };
+    const fromCamera = async () => {
+      const buffered = await this.getBufferedSnapshot(request);
+      return buffered
+        ? { image: buffered, source: 'stream buffer' }
+        : { image: await this.grabLiveSnapshot(), source: 'live grab' };
+    };
+    if (this.streamBuffer?.isReady()) {
+      return fromCamera();
     }
 
     // Raced rather than tried in turn, so a slow or unusable alarm picture never delays
-    // the live grab.
+    // the one from the camera.
     const alarm = this.getCachedAlarmSnapshot().then((image) => {
       if (!image) {
         throw new Error('no usable alarm snapshot');
       }
       return { image, source: 'alarm cache' };
     });
-    const live = this.grabLiveSnapshot().then((image) => ({ image, source: 'live grab' }));
+    const live = fromCamera();
     try {
       return await Promise.any([alarm, live]);
     } catch {
-      // Both failed; the live grab's error is the one that explains why.
+      // Both failed; the camera's error is the one that explains why.
       return live;
     }
   }

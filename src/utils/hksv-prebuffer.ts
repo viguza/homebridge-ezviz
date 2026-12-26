@@ -12,14 +12,18 @@ export const HKSV_PREBUFFER_LENGTH_MS = 4000;
 // A splice server that nobody ever connects to (e.g. HomeKit gave up before the
 // recording ffmpeg process reached it) would otherwise listen forever.
 const SPLICE_SERVER_TIMEOUT_MS = 60_000;
-// Long enough not to hammer a camera that's offline, short enough to have pre-roll
-// again well before the next motion event is likely.
-const PREBUFFER_RESTART_DELAY_MS = 10_000;
-
+// Short enough to have the buffer back soon after a dropped connection. Attempts that
+// never get any video back off instead: the camera may be off for days, and repeated
+// logins with a wrong verification code can make a camera lock this host out.
+const RESTART_DELAY_MS = 10_000;
+const MAX_RESTART_DELAY_MS = 5 * 60_000;
 // A camera that stops sending keyframes would otherwise grow the current group forever.
 const MAX_BUFFERED_BYTES = 64 * 1024 * 1024;
 // Frames arrive many times a second, so a longer gap means the camera has stalled.
 const STALE_AFTER_MS = 5_000;
+
+// How long to wait for a connection already being made before trying a separate one.
+const READY_TIMEOUT_MS = 6_000;
 
 /** A keyframe and everything that followed it, up to the next keyframe. */
 interface FrameGroup {
@@ -62,7 +66,8 @@ const boxBytes = (box: Mp4Box) => Buffer.concat([box.header, box.data]);
  * deliver a frame once the *next* keyframe arrived, leaving the buffer always one full
  * keyframe interval behind.
  *
- * Runs while HKSV recording is active, or all the time with `alwaysOn`.
+ * Runs all the time with `alwaysOn` (regular IP cameras), otherwise only while HKSV
+ * recording is active.
  */
 export class HksvPrebuffer {
   private readonly events = new EventEmitter();
@@ -75,13 +80,14 @@ export class HksvPrebuffer {
   private server: Server | null = null;
   private starting: Promise<void> | null = null;
   private wanted = false;
+  private restartDelayMs = RESTART_DELAY_MS;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly rtspUrl: string,
     private readonly cameraName: string,
     private readonly log: Logging,
-    private readonly alwaysOn = false,
+    readonly alwaysOn = false,
   ) {
     // Several recordings and live views can follow the same camera at once.
     this.events.setMaxListeners(0);
@@ -91,6 +97,28 @@ export class HksvPrebuffer {
   isReady(): boolean {
     return Boolean(this.ftyp && this.moov && this.groups.length)
       && Date.now() - this.lastFragmentAt < STALE_AFTER_MS;
+  }
+
+  /**
+   * Resolves once there's a keyframe to start from. If a connection is being made, waits
+   * for it: opening a second one wouldn't get a keyframe any sooner, and some cameras only
+   * accept a few. Resolves false right away if there's nothing to wait for.
+   */
+  async waitUntilReady(): Promise<boolean> {
+    await this.starting?.catch(() => undefined);
+    if (this.isReady()) {
+      return true;
+    }
+    if (!this.process || this.groups.length) {
+      return false; // not connecting, or connected but stalled
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), READY_TIMEOUT_MS);
+      this.events.once('settled', (ready: boolean) => {
+        clearTimeout(timer);
+        resolve(ready);
+      });
+    });
   }
 
   /** The camera's video codec, or null until the stream has started. */
@@ -120,6 +148,28 @@ export class HksvPrebuffer {
     return this.starting;
   }
 
+  /**
+   * Reconnects now instead of at the next scheduled attempt. For when something else has
+   * just reached the camera, so it's known to be back.
+   */
+  retryNow(): void {
+    if (!this.restartTimer) {
+      return;
+    }
+    clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+    this.restart();
+  }
+
+  private restart(): void {
+    if (!this.wanted) {
+      return;
+    }
+    this.start().catch((error) => {
+      this.log.debug(`HKSV prebuffer restart for ${this.cameraName} failed: ${(error as Error).message}`);
+    });
+  }
+
   /** Called when HKSV recording is turned off; ignored if live view wants the buffer too. */
   stop(): void {
     if (this.alwaysOn) {
@@ -137,6 +187,7 @@ export class HksvPrebuffer {
 
   private resetStream(): void {
     this.events.emit('reset');
+    this.events.emit('settled', false);
     this.server?.close();
     this.server = null;
     this.groups = [];
@@ -148,12 +199,12 @@ export class HksvPrebuffer {
 
   /**
    * Returns ffmpeg input args yielding at least `prebufferMs` of already-buffered video
-   * (starting on a keyframe) followed by the live stream, or null if nothing usable is
-   * buffered yet, in which case the caller should read from the camera directly. With 0,
+   * (starting on a keyframe) followed by the live stream, or null if nothing usable
+   * is available, in which case the caller should read from the camera directly. With 0,
    * playback starts from the latest keyframe.
    */
   async getInput(prebufferMs: number): Promise<string[] | null> {
-    if (!this.isReady()) {
+    if (!await this.waitUntilReady()) {
       return null;
     }
 
@@ -218,6 +269,9 @@ export class HksvPrebuffer {
       '-rtsp_transport', 'tcp',
       // Exit (and get restarted) if the camera goes silent, rather than hang forever.
       '-timeout', '10000000',
+      // Same trimmed analysis as live view, so the buffer is ready sooner.
+      '-probesize', '32768',
+      '-analyzeduration', '500000',
       '-i', this.rtspUrl,
       '-map', '0:v:0',
       '-map', '0:a:0?',
@@ -249,12 +303,9 @@ export class HksvPrebuffer {
       if (this.wanted && !this.restartTimer) {
         this.restartTimer = setTimeout(() => {
           this.restartTimer = null;
-          if (this.wanted) {
-            this.start().catch((error) => {
-              this.log.debug(`HKSV prebuffer restart for ${this.cameraName} failed: ${(error as Error).message}`);
-            });
-          }
-        }, PREBUFFER_RESTART_DELAY_MS);
+          this.restart();
+        }, this.restartDelayMs);
+        this.restartDelayMs = Math.min(this.restartDelayMs * 2, MAX_RESTART_DELAY_MS);
       }
     });
     cp.on('error', (error) => {
@@ -287,6 +338,7 @@ export class HksvPrebuffer {
     const info = readFragmentInfo(moof);
     const fragment = Buffer.concat([moof.header, moof.data, mdat.header, mdat.data]);
     this.lastFragmentAt = now;
+    this.restartDelayMs = RESTART_DELAY_MS;
 
     // Video is mapped first, so it's always track 1.
     if (info?.trackId === 1 && info.keyframe) {
@@ -301,6 +353,9 @@ export class HksvPrebuffer {
     if (current) {
       current.fragments.push(fragment);
       this.bufferedBytes += fragment.length;
+      if (this.groups.length === 1 && current.fragments.length === 1) {
+        this.events.emit('settled', true);
+      }
       while (this.bufferedBytes > MAX_BUFFERED_BYTES && this.groups.length) {
         this.dropOldestGroup();
       }

@@ -45,6 +45,38 @@ describe('HksvPrebuffer', () => {
     }
   });
 
+  test('backs off while the camera stays unreachable, and reconnects at once when told it is back', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
+    const prebuffer = new HksvPrebuffer('rtsp://user:pass@camera/', 'Garage', log, true);
+    const spawnMock = spawn as unknown as jest.Mock;
+    spawnMock.mockClear();
+    const settle = async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    const fail = () => spawnMock.mock.results[spawnMock.mock.results.length - 1].value.emit('exit', 1, null);
+
+    await prebuffer.start();
+    fail();
+    jest.advanceTimersByTime(10_000);
+    await settle();
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+
+    fail();
+    jest.advanceTimersByTime(19_000);
+    await settle();
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+
+    prebuffer.retryNow();
+    await settle();
+    expect(spawnMock).toHaveBeenCalledTimes(3);
+    jest.advanceTimersByTime(60_000);
+    await settle();
+    expect(spawnMock).toHaveBeenCalledTimes(3);
+    (prebuffer as unknown as { server: Server }).server.close();
+  });
+
   test('does not restart after stop()', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
     const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
@@ -118,17 +150,24 @@ describe('HksvPrebuffer', () => {
       jest.restoreAllMocks();
     });
 
-    test('offers no input until a keyframe has arrived, so callers read the camera directly', async () => {
-      expect(await prebuffer.getInput(4000)).toBeNull();
+    test('waits for the first keyframe of a connection being made instead of asking for another', async () => {
+      const pending = prebuffer.getInput(4000);
       await send(100_000, ftyp, moov, frame('<p0>'));
-      expect(await prebuffer.getInput(4000)).toBeNull();
       expect(prebuffer.getLatestKeyframe()).toBeNull();
       expect(prebuffer.videoCodec).toBe('h264');
 
       await send(100_100, frame('<k1>', SYNC));
-      const recording = await read(await prebuffer.getInput(4000));
+      const recording = await read(await pending);
       expect(recording.text()).toBe('ftyp moov <k1>');
       recording.socket.destroy();
+    });
+
+    test('offers no input once the connection fails, so callers can try the camera directly', async () => {
+      const pending = prebuffer.getInput(4000);
+      await settle();
+      (spawn as unknown as jest.Mock).mock.results[0].value.emit('exit', 1, null);
+      expect(await pending).toBeNull();
+      expect(await prebuffer.getInput(4000)).toBeNull();
     });
 
     test('live view starts at the latest keyframe, recordings cover the whole pre-roll', async () => {
