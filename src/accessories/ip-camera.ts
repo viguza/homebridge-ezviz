@@ -8,11 +8,11 @@ import {
 } from 'homebridge';
 import { StreamingDelegate } from '../utils/streaming-delegate.js';
 import { HksvRecordingDelegate } from '../utils/hksv-recording-delegate.js';
-import { HKSV_PREBUFFER_LENGTH_MS } from '../utils/hksv-prebuffer.js';
+import { HKSV_PREBUFFER_LENGTH_MS, HksvPrebuffer } from '../utils/hksv-prebuffer.js';
 import { getCameraLocalIp, getRtspUrl } from '../utils/rtsp-url.js';
 import type { EZVIZPlatform } from '../platform.js';
 import { EZVIZAPI } from '../api/ezviz-api.js';
-import { SwitchTypes } from '../utils/enums.js';
+import { DeviceTypes, SwitchTypes } from '../utils/enums.js';
 
 const STATE_REFRESH_INTERVAL_MS = 60_000;
 
@@ -78,12 +78,28 @@ export class IPCamera {
       this.wirePrivacyToggle(this.operatingModeService);
     }
 
+    const rtspUrl = getRtspUrl(accessory.context.device);
+    // A permanent connection would drain a battery, and EZVIZ's doorbells and peepholes
+    // are mostly battery powered too, so only regular IP cameras keep one open.
+    const alwaysOn = accessory.context.device.Type === DeviceTypes.IPC
+      && Boolean(getCameraLocalIp(accessory.context.device));
+    // One connection per camera, shared by live view, snapshots and HKSV recording.
+    const streamBuffer = hksvEnabled || alwaysOn
+      ? new HksvPrebuffer(rtspUrl, accessory.context.device.Name, this.platform.log, alwaysOn)
+      : undefined;
+    if (alwaysOn) {
+      streamBuffer?.start().catch((error) => {
+        this.platform.log.error(`Failed to start the stream buffer for ${accessory.context.device.Name}:`, error);
+      });
+    }
+
     // Create streaming delegate
     const streamingDelegate = new StreamingDelegate(
       this.platform.api.hap,
       accessory.context.device,
       this.platform.log,
       (serial) => this.platform.getAlarmSnapshot(serial),
+      streamBuffer,
     );
     this.streamingDelegate = streamingDelegate;
 
@@ -101,7 +117,6 @@ export class IPCamera {
         'Live view and recording will fail until it is back online and Homebridge is restarted.',
       );
     }
-    const rtspUrl = getRtspUrl(accessory.context.device);
 
     // Configure camera controller options
     const options: CameraControllerOptions = {
@@ -177,6 +192,7 @@ export class IPCamera {
           this.platform.log,
           () => Boolean(this.cameraController?.recordingManagement?.operatingModeService
             .getCharacteristic(this.platform.Characteristic.RecordingAudioActive).value),
+          streamBuffer,
         ),
       } : undefined,
     };
