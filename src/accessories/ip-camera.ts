@@ -190,7 +190,7 @@ export class IPCamera {
           rtspUrl,
           accessory.context.device.Name,
           this.platform.log,
-          () => Boolean(this.cameraController?.recordingManagement?.operatingModeService
+          () => Boolean(this.cameraController?.recordingManagement?.recordingManagementService
             .getCharacteristic(this.platform.Characteristic.RecordingAudioActive).value),
           streamBuffer,
         ),
