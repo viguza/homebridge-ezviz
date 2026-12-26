@@ -59,6 +59,9 @@ export class EzvizMqttClient {
     private readonly username: string,
     onMessage: MqttMessageCallback,
     private readonly log: Logging,
+    // Identifies this client to EZVIZ's push service: the same identity the session was
+    // logged in with. Never a constant, or every user's plugin registers as one device.
+    private readonly deviceId: string,
   ) {
     this.onMessage = onMessage;
   }
@@ -84,7 +87,7 @@ export class EzvizMqttClient {
       new URLSearchParams({
         appKey: MQTT_APP_KEY,
         clientType: '5',
-        mac: 'homebridge',
+        mac: this.deviceId,
         token: '123456',
         version: 'v1.3.0',
       }).toString(),

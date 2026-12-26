@@ -128,6 +128,7 @@ Add the following to your Homebridge `config.json` file:
 | `username` | string | Yes | Camera username (usually "admin") |
 | `code` | string | Yes | Camera verification code |
 | `dualCamera` | boolean | No | Enable for devices with two physical lenses (e.g. H9c). Each lens gets its own camera accessory; the "Camera Off" (privacy) control applies to the whole device, not a single lens |
+| `motionPollInterval` | number | No | Seconds between alarm history checks for this camera only (range 5–300, default: the general `motionPollInterval`). Useful for a doorbell or a camera whose motion triggers automations |
 
 ### Smart Plug Configuration
 
@@ -255,7 +256,7 @@ If the connection drops, an open live view closes and has to be reopened, and th
 Battery cameras, doorbells and peepholes don't get this, since a permanent connection would drain them (`enableHksv` does open one while recording is on). For those, each view waits for the camera to connect and send its next full picture. If the camera lets you change the I-frame interval, a shorter one (1 second) helps
 
 #### Motion Is Detected Late
-Motion normally arrives in real time over EZVIZ's MQTT push service, with a poll every 30 seconds as a fallback (adjustable with `motionPollInterval`, down to 5 seconds). Look for `MQTT push connected — real-time alerts active` in the log at startup. If it's missing, or the motion log lines show `(poll)` instead of `(MQTT)`, only the fallback is working; enable Debug mode and check the `MQTT` log lines to see why.
+Motion normally arrives in real time over EZVIZ's MQTT push service, with a poll every 30 seconds as a fallback (adjustable with `motionPollInterval`, down to 5 seconds, for all cameras or a single one; cameras are checked independently, so their order in the config doesn't matter). Look for `MQTT push connected — real-time alerts active` in the log at startup. If it's missing, or the motion log lines show `(poll)` instead of `(MQTT)`, only the fallback is working; enable Debug mode and check the `MQTT` log lines to see why.
 
 HomeKit notifications normally arrive a little after the EZVIZ app's own, since the alert also has to go through Homebridge and your home hub
 

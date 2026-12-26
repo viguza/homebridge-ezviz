@@ -13,6 +13,8 @@ export type PlugConfig = DeviceConfig
 export interface CameraConfig extends DeviceConfig {
   username: string;
   dualCamera?: boolean;
+  /** Overrides the platform's motionPollInterval for this camera, in seconds. */
+  motionPollInterval?: number;
 }
 
 export type SecuritySystemDefaultState = 'armedstay' | 'armedaway' | 'armednight' | 'disarmed';

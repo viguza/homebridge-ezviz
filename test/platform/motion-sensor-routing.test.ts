@@ -347,4 +347,31 @@ describe('EZVIZPlatform motion poll interval', () => {
       jest.useRealTimers();
     }
   });
+
+  test('a camera can be polled more often than the others (#62)', () => {
+    jest.useFakeTimers();
+    try {
+      const { platform } = buildHarness({
+        cameras: [
+          { serial: 'DUAL001', username: 'u', code: 'c', dualCamera: true },
+          { serial: 'BATT001', username: 'u', code: 'c', motionPollInterval: 5 },
+        ],
+      });
+      createSensors(platform);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const sensors = [...(platform as any).motionSensors.values()].flat();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const getLatestAlarm = (sensors[0] as any).api.getLatestAlarm as jest.Mock;
+      getLatestAlarm.mockClear();
+
+      jest.advanceTimersByTime(30_000);
+      const polls = (serial: string) => getLatestAlarm.mock.calls.filter(([polled]) => polled === serial).length;
+      expect(polls('BATT001')).toBe(6);
+      expect(polls('DUAL001')).toBe(2); // once per lens
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      sensors.forEach((sensor: any) => sensor.stopPolling());
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
