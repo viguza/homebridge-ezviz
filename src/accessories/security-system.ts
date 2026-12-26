@@ -208,6 +208,10 @@ export class SecuritySystemAccessory {
   private writeSeq = 0;
   private lastWriteAt = 0;
   private lastWrittenArm: EzvizArmState | undefined;
+  /** HomeKit changes are sent to EZVIZ one at a time, so an older one can't land after a newer one. */
+  private writeQueue: Promise<void> = Promise.resolve();
+  /** Side of the last switch actually sent to EZVIZ, whether or not HomeKit still wanted it by then. */
+  private lastSentArm: EzvizArmState | undefined;
 
   /** Pending external change waiting for confirmation. */
   private candidateArm: EzvizArmState | undefined;
@@ -410,7 +414,9 @@ export class SecuritySystemAccessory {
       timer = setTimeout(() => reject(new Error(`no answer from EZVIZ within ${WRITE_TIMEOUT_MS / 1000}s`)), WRITE_TIMEOUT_MS);
     });
     try {
-      await Promise.race([this.writeTarget(target, op), timeout]);
+      const write = this.writeQueue.then(() => this.writeTarget(target, op));
+      this.writeQueue = write.catch(() => undefined);
+      await Promise.race([write, timeout]);
     } catch (error) {
       if (op !== this.operationId) {
         return; // superseded by a newer HomeKit change
@@ -448,6 +454,9 @@ export class SecuritySystemAccessory {
   }
 
   private async writeTarget(target: HomeKitStateValue, op: number): Promise<void> {
+    if (op !== this.operationId) {
+      return; // superseded while waiting for an earlier change to finish
+    }
     const arm = homeKitStateToEzviz(target);
     const mode = arm === EzvizArmState.ON ? this.cfg.ezvizOnMode : this.cfg.ezvizOffMode;
     this.writeSeq++;
@@ -457,12 +466,16 @@ export class SecuritySystemAccessory {
 
     // Away <-> Night or Home <-> Disarmed: nothing changes on the EZVIZ side. Check EZVIZ with a
     // fresh read instead of sending a no-op switch, which EZVIZ may reject (and HomeKit would then
-    // revert the change, e.g. Night back to Away).
-    if (homeKitStateToEzviz(this.state) === arm && await this.ezvizIsOnSide(arm)) {
+    // revert the change, e.g. Night back to Away). Not when the last switch sent was for the other
+    // side (Away, then Disarmed right after): a read this soon may still show the mode before it,
+    // and skipping would leave EZVIZ armed while HomeKit shows Disarmed.
+    const lastSwitchAgrees = this.lastSentArm === undefined || this.lastSentArm === arm;
+    if (lastSwitchAgrees && homeKitStateToEzviz(this.state) === arm && await this.ezvizIsOnSide(arm)) {
       this.applyWritten(target, op, `EZVIZ already ${arm === EzvizArmState.ON ? 'on' : 'off'}, no switch needed`);
       return;
     }
 
+    this.lastSentArm = arm;
     try {
       await this.api.setDefenceMode(DEFAULT_GROUP_ID, mode);
     } catch (error) {

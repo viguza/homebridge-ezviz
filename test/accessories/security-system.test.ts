@@ -507,6 +507,32 @@ describe('SecuritySystemAccessory', () => {
     alarm.stopPolling();
   });
 
+  test('disarming right after arming leaves EZVIZ disarmed, even if its reads lag behind', async () => {
+    const { alarm, target, current, getDefenceMode, setDefenceMode } = build(DefenceMode.HOME_MODE);
+    await flush();
+    let ezviz = DefenceMode.HOME_MODE;
+    setDefenceMode.mockImplementation((_group: number, mode: DefenceMode) => new Promise<void>((resolve) => {
+      setTimeout(() => {
+        ezviz = mode;
+        resolve();
+      }, 2_000);
+    }));
+    getDefenceMode.mockResolvedValue(DefenceMode.HOME_MODE); // still the mode before both changes
+
+    await target.onSetHandler!(AWAY_ARM);
+    await flush();
+    await target.onSetHandler!(DISARMED);
+    for (let i = 0; i < 5; i++) {
+      jest.advanceTimersByTime(1_000);
+      await flush();
+    }
+
+    expect(setDefenceMode.mock.calls.map(([, mode]) => mode)).toEqual([DefenceMode.AWAY_MODE, DefenceMode.HOME_MODE]);
+    expect(ezviz).toBe(DefenceMode.HOME_MODE);
+    expect(current.onGetHandler!()).toBe(DISARMED);
+    alarm.stopPolling();
+  });
+
   test('pollInterval is honoured and stopPolling stops refreshes', async () => {
     const { alarm, getDefenceMode } = build(DefenceMode.HOME_MODE, { pollInterval: 120 });
     await flush();

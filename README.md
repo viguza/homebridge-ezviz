@@ -118,6 +118,7 @@ Add the following to your Homebridge `config.json` file:
 | `enableHksv` | boolean | No | Enables HomeKit Secure Video recording for every camera (default: false). Requires a HomeKit Hub (Apple TV/HomePod) and iCloud+ storage; runs a continuous background ffmpeg prebuffer process per camera |
 | `motionPollInterval` | number | No | Seconds between checks of each camera's alarm history, the fallback for motion alerts that MQTT push doesn't deliver (default: 30, range 5–300). Lower values catch those alerts sooner but make one more request to EZVIZ's cloud per camera each time |
 | `securitySystem` | object | No | Security System (alarm mode) settings, see below |
+| `rtspCheck` | object | No | Regular check that RTSP is still on, see below (default: off) |
 
 ### Camera Configuration
 
