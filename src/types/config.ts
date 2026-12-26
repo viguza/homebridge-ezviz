@@ -20,8 +20,9 @@ export type SecuritySystemDefaultState = 'armedstay' | 'armedaway' | 'armednight
 /**
  * Security System (EZVIZ defence mode) settings, modelled on homebridge-virtual-accessories.
  * EZVIZ only has two usable states (off/on); HomeKit has four. Home + Disarmed map to off,
- * Away + Night map to on. Without a change, polls keep the exact HomeKit state; a change made
- * in EZVIZ restores the last HomeKit state used on that side (stateful, default) or the EZVIZ-native one.
+ * Away maps to Away mode and Night to Sleep mode (both on). Without a change, polls keep the exact
+ * HomeKit state; a change made in EZVIZ restores the last HomeKit state used on that side (stateful,
+ * default) or the EZVIZ-native one.
  */
 export interface SecuritySystemConfig {
   /** Expose the Security System accessory (default true). */
@@ -46,8 +47,8 @@ export interface SecuritySystemConfig {
   externalOffState?: 'disarmed' | 'armedstay';
   /** Raw EZVIZ defence mode written for "off" (default 1 = HOME_MODE). */
   ezvizOffMode?: number;
-  /** Raw EZVIZ defence mode written for "on" (default 2 = AWAY_MODE). */
-  ezvizOnMode?: number;
+  /** Raw EZVIZ defence mode written for Night (default 3 = SLEEP_MODE, or 2 = AWAY_MODE). */
+  ezvizNightMode?: number;
 }
 
 export interface EZVIZConfig extends PlatformConfig {
@@ -64,7 +65,7 @@ export interface EZVIZConfig extends PlatformConfig {
    * (Apple TV/HomePod) plus iCloud+ storage, so it isn't something every install wants.
    */
   enableHksv?: boolean;
-  /** Periodic check that RTSP is enabled on each camera, with optional automatic re-enabling. */
+  /** Periodic check that RTSP is enabled on each camera. */
   rtspCheck?: RtspCheckSettings;
   /**
    * Seconds between REST polls of each camera's alarm history, the fallback for motion

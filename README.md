@@ -138,43 +138,35 @@ Add the following to your Homebridge `config.json` file:
 
 ### RTSP Check
 
-EZVIZ firmware can disable RTSP (for example after a power cut or an update), which breaks live view and snapshots. With `rtspCheck` enabled, the plugin checks every camera's RTSP port at a regular interval (an RTSP `OPTIONS` request: no stream is opened). Cameras that do not answer at all (offline, other network) are ignored.
-
-When RTSP is found disabled (the camera answers but its RTSP port does not):
-
-- **Without `autoEnable`**: a warning is logged, with the steps to re-enable RTSP in the EZVIZ app.
-- **With `autoEnable`**: the plugin logs into the camera over the local network (SDK port 8000, user `admin`, the camera's verification code), reads its service settings, switches only RTSP on, checks the camera's acknowledgment, reads the setting back, then checks the RTSP port again 10 s later. This is what the EZVIZ app does in *LAN Live View > Local Service Settings*.
+EZVIZ firmware can disable RTSP (for example after a power cut or an update), which breaks live view and snapshots. With `rtspCheck` enabled, the plugin checks every camera's RTSP port at a regular interval (an RTSP `OPTIONS` request: no stream is opened) and logs a warning with the steps to turn it back on in the EZVIZ app. Cameras that do not answer at all (offline, other network) are ignored.
 
 ```json
 "rtspCheck": {
   "enabled": true,
-  "interval": 300,
-  "autoEnable": true,
-  "sdkPort": 8000
+  "interval": 300
 }
 ```
 
-Safeguards: at most one attempt per camera every 10 minutes; no automatic retry of a write; after a refused login (wrong verification code), automatic attempts stop for that camera until Homebridge restarts, because repeated wrong logins lock the camera account. Cameras without a verification code in the plugin settings are only reported.
-
-The local protocol is implemented in TypeScript in `src/utils/ezviz-lan-sdk.ts`, ported from [pyEzvizApi](https://github.com/RenierM26/pyEzvizApi) (Apache 2.0), which obtained it by reverse engineering. Upstream, switching RTSP this way is hardware-validated on an EZVIZ C3X; other models may differ. No native library is needed: it works on any CPU, including Raspberry Pi.
+`interval` is in seconds, from 60 to 3600.
 
 ### Security System Configuration
 
-EZVIZ only has two usable alarm states (off / on); HomeKit has four.
+EZVIZ has one usable off state and two armed ones; HomeKit has four states.
 
 | HomeKit state | EZVIZ | Written defence mode (default) |
 |---|---|---|
 | Home (0) | off | `1` HOME_MODE |
 | Disarmed (3) | off | `1` HOME_MODE |
 | Away (1) | on | `2` AWAY_MODE |
-| Night (2) | on | `2` AWAY_MODE |
+| Night (2) | on | `3` SLEEP_MODE |
 
 Synchronisation rules:
 
 - **Change in HomeKit**: written to EZVIZ immediately; HomeKit keeps the exact state chosen (Home stays Home, Night stays Night).
 - **No change**: polls never modify either side. The plugin never writes to EZVIZ on its own.
 - **Change in the EZVIZ app** (or an EZVIZ schedule): copied to HomeKit once two consecutive readings agree.
-  - `stateful` (default): HomeKit returns to the last state used on that side. Armed from EZVIZ → Away or Night, whichever you last used. Disarmed from EZVIZ → Home or Disarmed, whichever you last used.
+  - Armed from EZVIZ: Away mode → Away, Sleep mode → Night. If `ezvizNightMode` is `2`, EZVIZ can't tell them apart and `stateful` returns to whichever you last used.
+  - `stateful` (default): disarmed from EZVIZ → Home or Disarmed, whichever you last used.
   - `stateless`: AWAY_MODE → Away, SLEEP_MODE → Night, off → `externalOffState` (Disarmed by default).
 - Readings taken less than 30 s after a HomeKit change, and readings EZVIZ returns as UNSET (also returned when the response has no mode), are ignored.
 
@@ -191,7 +183,7 @@ Synchronisation rules:
   "externalChangeMode": "stateful",
   "externalOffState": "disarmed",
   "ezvizOffMode": 1,
-  "ezvizOnMode": 2
+  "ezvizNightMode": 3
 }
 ```
 
@@ -208,7 +200,7 @@ Synchronisation rules:
 | `externalChangeMode` | `stateful` | `stateful`: restore the last HomeKit state used on that side. `stateless`: EZVIZ-native state |
 | `externalOffState` | `disarmed` | Stateless only: HomeKit state when switched off from EZVIZ (`disarmed` or `armedstay`) |
 | `ezvizOffMode` | `1` | Raw EZVIZ mode written for off (`1` HOME_MODE, or `0` UNSET_MODE) |
-| `ezvizOnMode` | `2` | Raw EZVIZ mode written for on (`2` AWAY_MODE, or `3` SLEEP_MODE) |
+| `ezvizNightMode` | `3` | Raw EZVIZ mode written for Night (`3` SLEEP_MODE, or `2` AWAY_MODE) |
 
 ### Region Codes
 

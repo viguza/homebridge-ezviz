@@ -17,6 +17,8 @@ import { FakeAccessory, makeFakePlatform } from '../test-utils/fake-hap';
 
 const { STAY_ARM, AWAY_ARM, NIGHT_ARM, DISARMED } = HomeKitState;
 const POLL = 60_000;
+/** Away and Night both use EZVIZ's Away mode, so EZVIZ can't tell them apart. */
+const SHARED = { ezvizNightMode: DefenceMode.AWAY_MODE };
 
 describe('homeKitStateToEzviz', () => {
   test.each([
@@ -79,7 +81,7 @@ describe('resolveSecuritySystemConfig', () => {
       awayArmingDelay: 0,
       pollInterval: 60,
       ezvizOffMode: DefenceMode.HOME_MODE,
-      ezvizOnMode: DefenceMode.AWAY_MODE,
+      ezvizNightMode: DefenceMode.SLEEP_MODE,
       externalChangeMode: 'stateful',
       externalOffState: DISARMED,
     });
@@ -186,7 +188,7 @@ describe('SecuritySystemAccessory', () => {
     [STAY_ARM, DefenceMode.HOME_MODE],
     [DISARMED, DefenceMode.HOME_MODE],
     [AWAY_ARM, DefenceMode.AWAY_MODE],
-    [NIGHT_ARM, DefenceMode.AWAY_MODE],
+    [NIGHT_ARM, DefenceMode.SLEEP_MODE],
   ])('setting HomeKit %i writes EZVIZ mode %i and keeps the HomeKit state', async (hk, mode) => {
     // Start from the opposite EZVIZ side so a real switch is needed.
     const start = mode === DefenceMode.HOME_MODE ? DefenceMode.AWAY_MODE : DefenceMode.HOME_MODE;
@@ -199,8 +201,8 @@ describe('SecuritySystemAccessory', () => {
     alarm.stopPolling();
   });
 
-  test('Away -> Night: no EZVIZ switch, HomeKit stays on Night (does not fall back to Away)', async () => {
-    const { alarm, target, current, setDefenceMode, platform } = build(DefenceMode.AWAY_MODE);
+  test('shared mode: Away -> Night: no EZVIZ switch, HomeKit stays on Night (does not fall back to Away)', async () => {
+    const { alarm, target, current, setDefenceMode, platform } = build(DefenceMode.AWAY_MODE, SHARED);
     await flush();
     expect(current.onGetHandler!()).toBe(AWAY_ARM); // initial sync
     await target.onSetHandler!(NIGHT_ARM);
@@ -213,8 +215,8 @@ describe('SecuritySystemAccessory', () => {
     alarm.stopPolling();
   });
 
-  test('Away -> Night when EZVIZ rejects the switch but is already armed: success, stays Night', async () => {
-    const { alarm, target, current, setDefenceMode, getDefenceMode } = build(DefenceMode.HOME_MODE);
+  test('shared mode: Away -> Night when EZVIZ rejects the switch but is already armed: success, stays Night', async () => {
+    const { alarm, target, current, setDefenceMode, getDefenceMode } = build(DefenceMode.HOME_MODE, SHARED);
     await flush();
     // EZVIZ armed meanwhile; the switch call errors (e.g. "already in this mode" or a timeout).
     getDefenceMode.mockResolvedValue(DefenceMode.AWAY_MODE);
@@ -228,7 +230,7 @@ describe('SecuritySystemAccessory', () => {
   });
 
   test('Night is remembered even when the write fails; a later EZVIZ arm restores Night', async () => {
-    const { alarm, target, current, setDefenceMode, getDefenceMode } = build(DefenceMode.HOME_MODE);
+    const { alarm, target, current, setDefenceMode, getDefenceMode } = build(DefenceMode.HOME_MODE, SHARED);
     await flush();
     setDefenceMode.mockRejectedValueOnce(new Error('network down'));
     await target.onSetHandler!(NIGHT_ARM);
@@ -240,17 +242,55 @@ describe('SecuritySystemAccessory', () => {
     alarm.stopPolling();
   });
 
-  test('custom EZVIZ on mode (Sleep) is honoured', async () => {
-    const { alarm, target, setDefenceMode } = build(DefenceMode.HOME_MODE, { ezvizOnMode: DefenceMode.SLEEP_MODE });
+  test('Night can be set to use Away mode instead', async () => {
+    const { alarm, target, current, setDefenceMode } = build(DefenceMode.HOME_MODE, SHARED);
     await flush();
-    await target.onSetHandler!(AWAY_ARM);
+    await target.onSetHandler!(NIGHT_ARM);
     await flush();
-    expect(setDefenceMode).toHaveBeenCalledWith(DEFAULT_GROUP_ID, DefenceMode.SLEEP_MODE);
+    expect(setDefenceMode).toHaveBeenCalledWith(DEFAULT_GROUP_ID, DefenceMode.AWAY_MODE);
+    expect(current.onGetHandler!()).toBe(NIGHT_ARM);
+    alarm.stopPolling();
+  });
+
+  test('Away -> Night switches EZVIZ from Away to Sleep mode', async () => {
+    const { alarm, target, current, setDefenceMode, getDefenceMode } = build(DefenceMode.AWAY_MODE);
+    await flush();
+    await target.onSetHandler!(NIGHT_ARM);
+    await flush();
+    expect(setDefenceMode.mock.calls).toEqual([[DEFAULT_GROUP_ID, DefenceMode.SLEEP_MODE]]);
+    getDefenceMode.mockResolvedValue(DefenceMode.SLEEP_MODE);
+    await poll(5);
+    expect(current.onGetHandler!()).toBe(NIGHT_ARM);
+    alarm.stopPolling();
+  });
+
+  test('switching between Away and Sleep mode in the EZVIZ app reaches HomeKit once confirmed', async () => {
+    const saved = { securitySystem: { state: AWAY_ARM, lastOffState: DISARMED, lastOnState: AWAY_ARM } };
+    const { alarm, current, getDefenceMode } = build(DefenceMode.AWAY_MODE, {}, saved);
+    await flush();
+    getDefenceMode.mockResolvedValue(DefenceMode.SLEEP_MODE);
+    await poll(1);
+    expect(current.onGetHandler!()).toBe(AWAY_ARM);
+    await poll(1);
+    expect(current.onGetHandler!()).toBe(NIGHT_ARM);
+    getDefenceMode.mockResolvedValue(DefenceMode.AWAY_MODE);
+    await poll(2);
+    expect(current.onGetHandler!()).toBe(AWAY_ARM);
+    alarm.stopPolling();
+  });
+
+  test('Sleep mode counts as Away when Night is not offered, without flapping', async () => {
+    const { alarm, current, platform } = build(DefenceMode.SLEEP_MODE, { hasNightMode: false });
+    await flush();
+    expect(current.onGetHandler!()).toBe(AWAY_ARM);
+    platform.log.info.mockClear();
+    await poll(5);
+    expect(platform.log.info).not.toHaveBeenCalled();
     alarm.stopPolling();
   });
 
   test('without any change, hours of polling never modify HomeKit nor write EZVIZ', async () => {
-    for (const [hk, mode] of [[STAY_ARM, 1], [DISARMED, 1], [AWAY_ARM, 2], [NIGHT_ARM, 2]] as const) {
+    for (const [hk, mode] of [[STAY_ARM, 1], [DISARMED, 1], [AWAY_ARM, 2], [NIGHT_ARM, 3]] as const) {
       const { alarm, target, current, getDefenceMode, setDefenceMode, platform } = build(mode);
       await flush();
       await target.onSetHandler!(hk);
@@ -267,7 +307,7 @@ describe('SecuritySystemAccessory', () => {
   });
 
   test('stateful: armed from the EZVIZ app restores the last armed HomeKit state (Night)', async () => {
-    const { alarm, target, current, getDefenceMode } = build(DefenceMode.AWAY_MODE);
+    const { alarm, target, current, getDefenceMode } = build(DefenceMode.AWAY_MODE, SHARED);
     await flush();
     await target.onSetHandler!(NIGHT_ARM);
     await flush();
@@ -333,7 +373,7 @@ describe('SecuritySystemAccessory', () => {
   });
 
   test('stale readings just after a HomeKit write are ignored', async () => {
-    const { alarm, target, current, getDefenceMode } = build(DefenceMode.HOME_MODE, { pollInterval: 15 });
+    const { alarm, target, current, getDefenceMode } = build(DefenceMode.HOME_MODE, { ...SHARED, pollInterval: 15 });
     await flush();
     await target.onSetHandler!(NIGHT_ARM);
     await flush();
@@ -375,7 +415,7 @@ describe('SecuritySystemAccessory', () => {
 
   test('restart restores the exact HomeKit state when EZVIZ agrees', async () => {
     const saved = { securitySystem: { state: NIGHT_ARM, lastOffState: STAY_ARM, lastOnState: NIGHT_ARM } };
-    const { alarm, current } = build(DefenceMode.AWAY_MODE, {}, saved);
+    const { alarm, current } = build(DefenceMode.AWAY_MODE, SHARED, saved);
     await flush();
     expect(current.onGetHandler!()).toBe(NIGHT_ARM);
     alarm.stopPolling();
@@ -383,7 +423,7 @@ describe('SecuritySystemAccessory', () => {
 
   test('restart syncs immediately (stateful) when EZVIZ changed while Homebridge was down, without writing EZVIZ', async () => {
     const saved = { securitySystem: { state: STAY_ARM, lastOffState: STAY_ARM, lastOnState: NIGHT_ARM } };
-    const { alarm, current, setDefenceMode } = build(DefenceMode.AWAY_MODE, {}, saved);
+    const { alarm, current, setDefenceMode } = build(DefenceMode.AWAY_MODE, SHARED, saved);
     await flush();
     expect(current.onGetHandler!()).toBe(NIGHT_ARM);
     expect(setDefenceMode).not.toHaveBeenCalled();

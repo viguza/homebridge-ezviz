@@ -9,10 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `securitySystem` settings for the Alarm Mode accessory: hide or rename it, choose which modes HomeKit offers, delay arming Away, and more ([#63](https://github.com/viguza/homebridge-ezviz/issues/63), thanks @mathevin)
-- `rtspCheck` setting (off by default) that regularly checks whether RTSP is still on, since some cameras turn it off after a power cut. It logs a warning, or can turn RTSP back on over the local network with `autoEnable` ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
+- `rtspCheck` setting (off by default) that regularly checks whether RTSP is still on, since some cameras turn it off after a power cut. It logs a warning with the steps to turn it back on ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
 
 ### Changed
-- **Night in HomeKit now sets EZVIZ to Away mode instead of Sleep mode.** To keep using Sleep mode, set `ezvizOnMode` to `3` in `securitySystem`; this applies to both Away and Night
 - Home, Disarmed, Away and Night now stay as chosen in HomeKit, including after a restart. Previously Disarmed turned into Home
 - A change made in the EZVIZ app reaches HomeKit after two readings in a row agree, so within about two minutes by default
 

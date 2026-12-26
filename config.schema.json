@@ -1464,7 +1464,7 @@
       },
       "securitySystem": {
         "title": "Security System (Alarm Mode)",
-        "description": "EZVIZ only has two alarm states (off/on). HomeKit Home and Disarmed map to EZVIZ off; Away and Night map to EZVIZ on. Without any change, both sides stay as they are. A change made in the EZVIZ app is copied to HomeKit after two identical readings, restoring the last HomeKit state used on that side (stateful) or the EZVIZ-native state (stateless).",
+        "description": "EZVIZ only has two alarm states (off/on). HomeKit Home and Disarmed map to EZVIZ off; Away maps to its Away mode and Night to its Sleep mode. Without any change, both sides stay as they are. A change made in the EZVIZ app is copied to HomeKit after two identical readings, restoring the last HomeKit state used on that side (stateful) or the EZVIZ-native state (stateless).",
         "type": "object",
         "properties": {
           "enabled": {
@@ -1486,7 +1486,7 @@
           },
           "hasNightMode": {
             "title": "Night Mode",
-            "description": "Offer Night in HomeKit (maps to EZVIZ on, like Away).",
+            "description": "Offer Night in HomeKit (maps to EZVIZ Sleep mode).",
             "type": "boolean",
             "default": true
           },
@@ -1526,7 +1526,7 @@
           },
           "externalChangeMode": {
             "title": "Change made in the EZVIZ app",
-            "description": "Stateful: HomeKit returns to the last state you used on that side (e.g. armed from EZVIZ -> Night if you last armed with Night). Stateless: Away mode -> Away, Sleep mode -> Night, off -> the state chosen below.",
+            "description": "Stateful: when EZVIZ is disarmed, HomeKit returns to Home or Disarmed, whichever you used last. Stateless: Away mode -> Away, Sleep mode -> Night, off -> the state chosen below.",
             "type": "string",
             "default": "stateful",
             "oneOf": [
@@ -1554,14 +1554,14 @@
               { "title": "0 - Unset Mode", "enum": [0] }
             ]
           },
-          "ezvizOnMode": {
-            "title": "EZVIZ mode used for ON (advanced)",
-            "description": "Raw EZVIZ defence mode sent for Away/Night.",
+          "ezvizNightMode": {
+            "title": "EZVIZ mode used for Night (advanced)",
+            "description": "Raw EZVIZ defence mode sent for Night. With Away, EZVIZ can't tell Night from Away, so HomeKit keeps whichever you chose last.",
             "type": "integer",
-            "default": 2,
+            "default": 3,
             "oneOf": [
-              { "title": "2 - Away Mode (recommended)", "enum": [2] },
-              { "title": "3 - Sleep Mode", "enum": [3] }
+              { "title": "3 - Sleep Mode (recommended)", "enum": [3] },
+              { "title": "2 - Away Mode", "enum": [2] }
             ]
           }
         }
@@ -1583,19 +1583,6 @@
             "default": 300,
             "minimum": 60,
             "maximum": 3600
-          },
-          "autoEnable": {
-            "title": "Re-enable RTSP automatically",
-            "description": "When RTSP is found off, switch it back on over the local network (camera port 8000, verification code), like the EZVIZ app's 'LAN Live View > Local Service Settings'. Only the RTSP setting is changed. Without it, a warning is logged.",
-            "type": "boolean",
-            "default": false
-          },
-          "sdkPort": {
-            "title": "Camera SDK port",
-            "type": "integer",
-            "default": 8000,
-            "minimum": 1,
-            "maximum": 65535
           }
         }
       },

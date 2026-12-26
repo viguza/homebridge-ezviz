@@ -78,110 +78,32 @@ describe('RtspMonitor', () => {
     expect(monitor.targets().map((t) => t.serial)).toEqual(['A']);
   });
 
-  const auto = { autoEnable: true };
-  const enabled = { ok: true, service: 'rtsp', value: 1, enabled: true, changed: true, verified: 'configuration' };
-
-  test('RTSP up: nothing done, nothing logged', async () => {
+  test('RTSP up: nothing logged', async () => {
     const log = makeLog();
-    const enabler = jest.fn();
-    const monitor = new RtspMonitor(log, auto, () => [camera('A', '10.0.0.1')],
-      { probe: jest.fn().mockResolvedValue('up'), enabler });
+    const monitor = new RtspMonitor(log, {}, () => [camera('A', '10.0.0.1')], jest.fn().mockResolvedValue('up'));
     await monitor.checkAll();
-    expect(enabler).not.toHaveBeenCalled();
     expect(log.warn).not.toHaveBeenCalled();
+    expect(log.info).not.toHaveBeenCalled();
   });
 
-  test('RTSP disabled without autoEnable: one warning, not repeated, no login attempt', async () => {
+  test('RTSP disabled: one warning per outage, and a note when it is back', async () => {
     const log = makeLog();
-    const enabler = jest.fn();
-    const monitor = new RtspMonitor(log, {}, () => [camera('A', '10.0.0.1')],
-      { probe: jest.fn().mockResolvedValue('refused'), enabler });
+    const probe = jest.fn().mockResolvedValue('refused');
+    const monitor = new RtspMonitor(log, {}, () => [camera('A', '10.0.0.1')], probe);
     await monitor.checkAll();
     await monitor.checkAll();
-    expect(enabler).not.toHaveBeenCalled();
     expect(log.warn).toHaveBeenCalledTimes(1);
     expect(log.warn.mock.calls[0][0]).toContain('RTSP is disabled on Cam A');
+
+    probe.mockResolvedValue('up');
+    await monitor.checkAll();
+    expect(log.info).toHaveBeenCalledWith('RTSP is available again on Cam A (10.0.0.1:554)');
   });
 
-  test('RTSP disabled with autoEnable: login with the camera code on port 8000, recheck, success logged', async () => {
-    jest.useFakeTimers();
+  test('camera not answering at all: no warning', async () => {
     const log = makeLog();
-    const probe = jest.fn().mockResolvedValueOnce('refused').mockResolvedValueOnce('up');
-    const enabler = jest.fn().mockResolvedValue(enabled);
-    const monitor = new RtspMonitor(log, auto, () => [camera('A', '10.0.0.1')], { probe, enabler });
-    const done = monitor.checkAll();
-    await jest.advanceTimersByTimeAsync(10_000);
-    await done;
-    expect(enabler).toHaveBeenCalledWith({ host: '10.0.0.1', port: 8000, username: 'admin', password: 'ABCDEF' });
-    expect(log.info).toHaveBeenCalledWith('RTSP enabled on Cam A (10.0.0.1:554)');
-    jest.useRealTimers();
-  });
-
-  test('custom SDK port is used', async () => {
-    const enabler = jest.fn().mockResolvedValue({ ...enabled, changed: false });
-    const monitor = new RtspMonitor(makeLog(), { autoEnable: true, sdkPort: 8443 }, () => [camera('A', '10.0.0.1')],
-      { probe: jest.fn().mockResolvedValue('refused'), enabler });
+    const monitor = new RtspMonitor(log, {}, () => [camera('A', '10.0.0.1')], jest.fn().mockResolvedValue('unreachable'));
     await monitor.checkAll();
-    expect(enabler.mock.calls[0][0].port).toBe(8443);
-  });
-
-  test('camera without verification code: reported, no login attempt', async () => {
-    const log = makeLog();
-    const enabler = jest.fn();
-    const cam = camera('A', '10.0.0.1', { HBConfig: { serial: 'A' } } as Partial<DeviceData>);
-    const monitor = new RtspMonitor(log, auto, () => [cam], { probe: jest.fn().mockResolvedValue('refused'), enabler });
-    await monitor.checkAll();
-    expect(enabler).not.toHaveBeenCalled();
-    expect(log.warn.mock.calls[0][0]).toContain('no verification code');
-  });
-
-  test('camera not answering at all: no login attempt', async () => {
-    const enabler = jest.fn();
-    const monitor = new RtspMonitor(makeLog(), auto, () => [camera('A', '10.0.0.1')],
-      { probe: jest.fn().mockResolvedValue('unreachable'), enabler });
-    await monitor.checkAll();
-    expect(enabler).not.toHaveBeenCalled();
-  });
-
-  test('failed attempt is logged (code masked) and not retried before the 10 min cooldown', async () => {
-    let now = 0;
-    const log = makeLog();
-    const enabler = jest.fn().mockResolvedValue({
-      ok: false, service: 'rtsp', stage: 'write', outcome: 'unknown', authFailed: false, message: 'refused for ABCDEF',
-    });
-    const monitor = new RtspMonitor(log, { ...auto, interval: 60 }, () => [camera('A', '10.0.0.1')],
-      { probe: jest.fn().mockResolvedValue('refused'), enabler, now: () => now });
-    await monitor.checkAll();
-    expect(log.error).toHaveBeenCalledWith('Could not enable RTSP on Cam A (10.0.0.1:554) (write, unknown): refused for ***');
-    now = 5 * 60_000;
-    await monitor.checkAll();
-    expect(enabler).toHaveBeenCalledTimes(1);
-    now = 11 * 60_000;
-    await monitor.checkAll();
-    expect(enabler).toHaveBeenCalledTimes(2);
-  });
-
-  test('refused login: attempts stop for that camera (no account lock-out)', async () => {
-    let now = 0;
-    const log = makeLog();
-    const enabler = jest.fn().mockResolvedValue({
-      ok: false, service: 'rtsp', stage: 'read', outcome: 'not-written', authFailed: true, message: 'login failed',
-    });
-    const monitor = new RtspMonitor(log, auto, () => [camera('A', '10.0.0.1')],
-      { probe: jest.fn().mockResolvedValue('refused'), enabler, now: () => now });
-    await monitor.checkAll();
-    now = 60 * 60_000;
-    await monitor.checkAll();
-    expect(enabler).toHaveBeenCalledTimes(1);
-    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('Automatic RTSP enabling stopped for Cam A'));
-  });
-
-  test('setting already on but port closed: warning suggesting a camera restart', async () => {
-    const log = makeLog();
-    const enabler = jest.fn().mockResolvedValue({ ...enabled, changed: false });
-    const monitor = new RtspMonitor(log, auto, () => [camera('A', '10.0.0.1')],
-      { probe: jest.fn().mockResolvedValue('refused'), enabler });
-    await monitor.checkAll();
-    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('restarting the camera may help'));
+    expect(log.warn).not.toHaveBeenCalled();
   });
 });

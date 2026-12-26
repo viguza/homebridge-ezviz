@@ -56,6 +56,7 @@ export type ExternalChangeMode = 'stateful' | 'stateless';
 /**
  * HomeKit state to show after a confirmed change made outside HomeKit.
  * - stateful (default): restore the last HomeKit state used on that side (off: Home/Disarmed, on: Away/Night).
+ *   When EZVIZ itself tells Away and Night apart (nightIsDistinct), its answer is used for the on side.
  * - stateless: use the EZVIZ-native equivalent (Away mode -> Away, Sleep mode -> Night, off -> externalOffState).
  */
 export function resolveExternalState(
@@ -63,11 +64,29 @@ export function resolveExternalState(
   mode: ExternalChangeMode,
   lastOffState: HomeKitStateValue,
   lastOnState: HomeKitStateValue,
+  nightIsDistinct = false,
 ): HomeKitStateValue {
-  if (mode === 'stateless') {
+  if (mode === 'stateless' || (nightIsDistinct && reading.arm === EzvizArmState.ON)) {
     return reading.native;
   }
   return reading.arm === EzvizArmState.ON ? lastOnState : lastOffState;
+}
+
+/** Whether Away and Night use different EZVIZ modes, so a reading says which of the two is on. */
+export function nightIsDistinct(cfg: ResolvedSecuritySystemConfig): boolean {
+  return cfg.hasNightMode && cfg.ezvizNightMode === DefenceMode.SLEEP_MODE;
+}
+
+/** Raw EZVIZ mode written for a HomeKit state. */
+export function homeKitStateToMode(state: HomeKitStateValue, cfg: ResolvedSecuritySystemConfig): DefenceMode {
+  switch (state) {
+  case HomeKitState.AWAY_ARM:
+    return DefenceMode.AWAY_MODE;
+  case HomeKitState.NIGHT_ARM:
+    return cfg.ezvizNightMode;
+  default:
+    return cfg.ezvizOffMode;
+  }
 }
 
 /** HomeKit -> EZVIZ: Home (0) and Disarmed (3) => OFF; Away (1) and Night (2) => ON. */
@@ -112,7 +131,7 @@ export interface ResolvedSecuritySystemConfig {
   awayArmingDelay: number;
   pollInterval: number;
   ezvizOffMode: DefenceMode;
-  ezvizOnMode: DefenceMode;
+  ezvizNightMode: DefenceMode;
   /** How a confirmed change made outside HomeKit is shown in HomeKit. */
   externalChangeMode: ExternalChangeMode;
   /** HomeKit state shown when EZVIZ is switched off outside HomeKit (stateless mode only). */
@@ -147,7 +166,7 @@ export function resolveSecuritySystemConfig(config: SecuritySystemConfig = {}): 
     ),
     // HOME_MODE is the only EZVIZ mode that really disarms (see CHANGELOG #45); UNSET_MODE shows as armed.
     ezvizOffMode: config.ezvizOffMode === DefenceMode.UNSET_MODE ? DefenceMode.UNSET_MODE : DefenceMode.HOME_MODE,
-    ezvizOnMode: config.ezvizOnMode === DefenceMode.SLEEP_MODE ? DefenceMode.SLEEP_MODE : DefenceMode.AWAY_MODE,
+    ezvizNightMode: config.ezvizNightMode === DefenceMode.AWAY_MODE ? DefenceMode.AWAY_MODE : DefenceMode.SLEEP_MODE,
     externalChangeMode: config.externalChangeMode === 'stateless' ? 'stateless' : 'stateful',
     externalOffState: config.externalOffState === 'armedstay' && hasHomeMode
       ? HomeKitState.STAY_ARM : HomeKitState.DISARMED,
@@ -179,11 +198,11 @@ export function classifyDefenceMode(
 
 /**
  * Security System accessory for EZVIZ.
- * Exposes the EZVIZ group defence mode (binary off/on) as a 4-state HomeKit SecuritySystem.
+ * Exposes the EZVIZ group defence mode (off, away, sleep) as a 4-state HomeKit SecuritySystem.
  *
  * Rules:
- * - HomeKit change: written to EZVIZ (Home/Disarmed -> off, Away/Night -> on); the exact HomeKit state is kept.
- * - No change anywhere: polls never modify either side (a poll agreeing on off/on keeps the exact HomeKit state).
+ * - HomeKit change: written to EZVIZ (Home/Disarmed -> off, Away -> away, Night -> sleep); the exact HomeKit state is kept.
+ * - No change anywhere: polls never modify either side (a poll agreeing with the HomeKit state keeps it exactly).
  * - EZVIZ change (EZVIZ app, schedule...): once confirmed by consecutive readings, HomeKit restores the
  *   last state used on that side (stateful, default), or takes the EZVIZ-native state (stateless).
  * - The plugin never writes to EZVIZ on its own (not at startup, not after a poll).
@@ -210,11 +229,11 @@ export class SecuritySystemAccessory {
   private lastWrittenArm: EzvizArmState | undefined;
   /** HomeKit changes are sent to EZVIZ one at a time, so an older one can't land after a newer one. */
   private writeQueue: Promise<void> = Promise.resolve();
-  /** Side of the last switch actually sent to EZVIZ, whether or not HomeKit still wanted it by then. */
-  private lastSentArm: EzvizArmState | undefined;
+  /** Mode of the last switch actually sent to EZVIZ, whether or not HomeKit still wanted it by then. */
+  private lastSentMode: DefenceMode | undefined;
 
   /** Pending external change waiting for confirmation. */
-  private candidateArm: EzvizArmState | undefined;
+  private candidateMode: DefenceMode | undefined;
   private candidateCount = 0;
   /** The first trusted reading after startup is applied without confirmation. */
   private initialSyncDone = false;
@@ -362,7 +381,7 @@ export class SecuritySystemAccessory {
   }
 
   private resetCandidate(): void {
-    this.candidateArm = undefined;
+    this.candidateMode = undefined;
     this.candidateCount = 0;
   }
 
@@ -432,11 +451,10 @@ export class SecuritySystemAccessory {
     }
   }
 
-  /** Reads EZVIZ and tells whether it is already on the requested side. Never throws. */
-  private async ezvizIsOnSide(arm: EzvizArmState): Promise<boolean> {
+  /** Reads EZVIZ and tells whether it is already in the requested mode. Never throws. */
+  private async ezvizIsInMode(mode: DefenceMode): Promise<boolean> {
     try {
-      const mode = await this.api.getDefenceMode(DEFAULT_GROUP_ID);
-      return classifyDefenceMode(mode, this.cfg)?.arm === arm;
+      return await this.api.getDefenceMode(DEFAULT_GROUP_ID) === mode;
     } catch {
       return false;
     }
@@ -458,30 +476,30 @@ export class SecuritySystemAccessory {
       return; // superseded while waiting for an earlier change to finish
     }
     const arm = homeKitStateToEzviz(target);
-    const mode = arm === EzvizArmState.ON ? this.cfg.ezvizOnMode : this.cfg.ezvizOffMode;
+    const mode = homeKitStateToMode(target, this.cfg);
     this.writeSeq++;
     // Set before the call: if it times out but EZVIZ applied it anyway, the grace period still applies.
     this.lastWriteAt = Date.now();
     this.lastWrittenArm = arm;
 
-    // Away <-> Night or Home <-> Disarmed: nothing changes on the EZVIZ side. Check EZVIZ with a
+    // Home <-> Disarmed, or Away <-> Night when both use the same mode: nothing changes on the EZVIZ side. Check EZVIZ with a
     // fresh read instead of sending a no-op switch, which EZVIZ may reject (and HomeKit would then
-    // revert the change, e.g. Night back to Away). Not when the last switch sent was for the other
-    // side (Away, then Disarmed right after): a read this soon may still show the mode before it,
+    // revert the change, e.g. Disarmed back to Home). Not when the last switch sent was for another
+    // mode (Away, then Disarmed right after): a read this soon may still show the mode before it,
     // and skipping would leave EZVIZ armed while HomeKit shows Disarmed.
-    const lastSwitchAgrees = this.lastSentArm === undefined || this.lastSentArm === arm;
-    if (lastSwitchAgrees && homeKitStateToEzviz(this.state) === arm && await this.ezvizIsOnSide(arm)) {
-      this.applyWritten(target, op, `EZVIZ already ${arm === EzvizArmState.ON ? 'on' : 'off'}, no switch needed`);
+    const lastSwitchAgrees = this.lastSentMode === undefined || this.lastSentMode === mode;
+    if (lastSwitchAgrees && homeKitStateToMode(this.state, this.cfg) === mode && await this.ezvizIsInMode(mode)) {
+      this.applyWritten(target, op, `EZVIZ already ${DefenceMode[mode]}, no switch needed`);
       return;
     }
 
-    this.lastSentArm = arm;
+    this.lastSentMode = mode;
     try {
       await this.api.setDefenceMode(DEFAULT_GROUP_ID, mode);
     } catch (error) {
       // The switch may have been applied anyway (timeout) or rejected because EZVIZ already is in
       // that state: trust a fresh read rather than the error.
-      if (await this.ezvizIsOnSide(arm)) {
+      if (await this.ezvizIsInMode(mode)) {
         this.platform.log.debug('EZVIZ reported an error but is in the requested state:', error);
         this.applyWritten(target, op, `EZVIZ ${DefenceMode[mode]}, confirmed by read-back`);
         return;
@@ -509,7 +527,7 @@ export class SecuritySystemAccessory {
 
   /**
    * Background poll. Never writes to EZVIZ. Changes HomeKit only for a confirmed change made
-   * outside HomeKit; a reading that agrees on off/on keeps the exact HomeKit state.
+   * outside HomeKit; a reading that agrees with the HomeKit state keeps it exactly.
    */
   private async refreshState(): Promise<void> {
     if (this.pendingTarget !== undefined) {
@@ -539,8 +557,11 @@ export class SecuritySystemAccessory {
       return;
     }
 
-    if (reading.arm === homeKitStateToEzviz(this.state)) {
-      // Both sides agree on off/on: nothing to do, the exact HomeKit state is kept.
+    const distinct = nightIsDistinct(this.cfg);
+    const next = resolveExternalState(reading, this.cfg.externalChangeMode, this.lastOffState, this.lastOnState, distinct);
+    const sameSide = reading.arm === homeKitStateToEzviz(this.state);
+    if (sameSide && (reading.arm === EzvizArmState.OFF || !distinct || next === this.state)) {
+      // Both agree: nothing to do. EZVIZ can't tell Home from Disarmed, so the HomeKit choice is kept.
       this.initialSyncDone = true;
       this.resetCandidate();
       return;
@@ -552,8 +573,8 @@ export class SecuritySystemAccessory {
     }
 
     if (this.initialSyncDone) {
-      if (this.candidateArm !== reading.arm) {
-        this.candidateArm = reading.arm;
+      if (this.candidateMode !== mode) {
+        this.candidateMode = mode;
         this.candidateCount = 1;
       } else {
         this.candidateCount++;
@@ -574,7 +595,6 @@ export class SecuritySystemAccessory {
       );
     }
 
-    const next = resolveExternalState(reading, this.cfg.externalChangeMode, this.lastOffState, this.lastOnState);
     this.initialSyncDone = true;
     this.resetCandidate();
     this.platform.log.info(
