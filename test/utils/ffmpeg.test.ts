@@ -73,6 +73,7 @@ describe('getSnapshot', () => {
     const [, command] = (execa as unknown as jest.Mock).mock.calls[0];
     expect(command).toEqual(expect.arrayContaining(['-rtsp_transport', 'tcp']));
     expect(command).toEqual(expect.arrayContaining(['-timeout', '5000000']));
+    expect(command).toEqual(expect.arrayContaining(['-probesize', '32768', '-analyzeduration', '500000']));
     expect(command).toEqual(expect.arrayContaining(['-i', 'rtsp://example.test/Streaming/Channels/1/']));
   });
 });

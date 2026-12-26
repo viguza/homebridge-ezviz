@@ -29,6 +29,12 @@ export interface EZVIZConfig extends PlatformConfig {
    */
   enableHksv?: boolean;
   /**
+   * Keeps a stream open to every regular IP camera (not battery models or doorbells) so live view and snapshots start
+   * immediately. Off by default since it uses constant network traffic; with HKSV
+   * recording on, the same buffer already runs and is used either way.
+   */
+  fastLiveView?: boolean;
+  /**
    * Seconds between REST polls of each camera's alarm history, the fallback for motion
    * events MQTT push doesn't deliver. Clamped to MIN/MAX_MOTION_POLL_INTERVAL_S.
    */

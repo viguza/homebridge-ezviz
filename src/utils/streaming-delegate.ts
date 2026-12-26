@@ -19,7 +19,7 @@ import {
 } from 'homebridge';
 import { RtpSplitter, reservePorts } from './rtp.js';
 import { SwitchTypes } from './enums.js';
-import { FfmpegProcess, isFfmpegInstalled, getSnapshot, getCodecsOutput, probeVideoCodec } from './ffmpeg.js';
+import { FfmpegProcess, isFfmpegInstalled, getSnapshot, decodeKeyframe, getCodecsOutput, probeVideoCodec } from './ffmpeg.js';
 import { h264LevelName, h264ProfileName } from './h264.js';
 import { readFile } from 'fs';
 import { join } from 'path';
@@ -27,6 +27,8 @@ import pathToFfmpeg from 'ffmpeg-for-homebridge';
 import { DeviceData, AlarmSnapshot } from '../types/data.js';
 import { getRtspUrl } from './rtsp-url.js';
 import { redactCredentials } from './sanitize.js';
+import { decodeAlarmImage } from './alarm-image.js';
+import { HksvPrebuffer } from './hksv-prebuffer.js';
 
 // An alarm snapshot is only worth serving in place of a live grab while it's still
 // representative of what the camera would show right now.
@@ -64,6 +66,7 @@ export class StreamingDelegate implements CameraStreamingDelegate {
   private videoCodec: string | null = null;
   private videoCodecProbe: Promise<string | null> | null = null;
   private warnedAboutTranscoding = false;
+  private liveGrab: Promise<Buffer> | null = null;
   controller?: CameraController;
 
   // keep track of sessions
@@ -75,6 +78,7 @@ export class StreamingDelegate implements CameraStreamingDelegate {
     deviceData: DeviceData,
     log: Logging,
     getAlarmSnapshot?: (serial: string) => AlarmSnapshot | undefined,
+    private readonly streamBuffer?: HksvPrebuffer,
   ) {
     this.hap = hap;
     this.log = log;
@@ -111,6 +115,7 @@ export class StreamingDelegate implements CameraStreamingDelegate {
    * answer. A failed probe isn't cached, so the next live view tries again.
    */
   private detectVideoCodec(): Promise<string | null> {
+    this.videoCodec ??= this.streamBuffer?.videoCodec ?? null;
     if (this.videoCodec) {
       return Promise.resolve(this.videoCodec);
     }
@@ -158,10 +163,63 @@ export class StreamingDelegate implements CameraStreamingDelegate {
         responseType: 'arraybuffer',
         timeout: ALARM_SNAPSHOT_FETCH_TIMEOUT_MS,
       });
-      return Buffer.from(response.data);
+      const image = decodeAlarmImage(Buffer.from(response.data), this.deviceData.HBConfig?.code ?? '');
+      if (!image) {
+        this.log.debug(`Alarm snapshot for ${this.deviceData.Name} couldn't be decrypted, falling back to live grab`);
+      }
+      return image;
     } catch (error) {
       this.log.debug(`Alarm snapshot fetch failed for ${this.deviceData.Name}, falling back to live grab:`, error);
       return null;
+    }
+  }
+
+  /** Grabs a frame over RTSP, sharing one connection between simultaneous requests. */
+  private grabLiveSnapshot(): Promise<Buffer> {
+    this.liveGrab ??= getSnapshot(getRtspUrl(this.deviceData)).finally(() => {
+      this.liveGrab = null;
+    });
+    return this.liveGrab;
+  }
+
+  /** Decodes the stream buffer's latest keyframe, or returns null if that isn't possible. */
+  private async getBufferedSnapshot(request: SnapshotRequest): Promise<Buffer | null> {
+    const keyframe = this.streamBuffer?.getLatestKeyframe();
+    if (!keyframe) {
+      return null;
+    }
+    try {
+      return await decodeKeyframe(keyframe, request.width, request.height);
+    } catch (error) {
+      this.log.debug(`Buffered snapshot failed for ${this.deviceData.Name}:`, (error as Error).message);
+      return null;
+    }
+  }
+
+  /**
+   * Finds a snapshot the fastest way available. HomeKit's motion notifications carry a
+   * snapshot too, so a slow one is felt there as well as on the camera tiles.
+   */
+  private async takeSnapshot(request: SnapshotRequest): Promise<{ image: Buffer; source: string }> {
+    const buffered = await this.getBufferedSnapshot(request);
+    if (buffered) {
+      return { image: buffered, source: 'stream buffer' };
+    }
+
+    // Raced rather than tried in turn, so a slow or unusable alarm picture never delays
+    // the live grab.
+    const alarm = this.getCachedAlarmSnapshot().then((image) => {
+      if (!image) {
+        throw new Error('no usable alarm snapshot');
+      }
+      return { image, source: 'alarm cache' };
+    });
+    const live = this.grabLiveSnapshot().then((image) => ({ image, source: 'live grab' }));
+    try {
+      return await Promise.any([alarm, live]);
+    } catch {
+      // Both failed; the live grab's error is the one that explains why.
+      return live;
     }
   }
 
@@ -175,25 +233,17 @@ export class StreamingDelegate implements CameraStreamingDelegate {
       return;
     }
 
-    this.getCachedAlarmSnapshot().then((cached) => {
-      if (cached) {
-        this.log.debug(`Snapshot for ${this.deviceData.Name} served from alarm cache in ${Date.now() - startedAt}ms`);
-        callback(undefined, cached);
-        return;
-      }
-
-      const url = getRtspUrl(this.deviceData);
-      getSnapshot(url)
-        .then((snapshot) => {
-          this.log.debug(`Snapshot for ${this.deviceData.Name} served from live grab in ${Date.now() - startedAt}ms`);
-          callback(undefined, snapshot);
-        })
-        .catch((error) => {
-          const message = redactCredentials(error instanceof Error ? error.message : String(error));
-          this.log.error(`Error fetching snapshot for ${this.deviceData.Name} after ${Date.now() - startedAt}ms: ${message}`);
-          callback(new Error(message));
-        });
-    });
+    this.takeSnapshot(request).then(
+      ({ image, source }) => {
+        this.log.debug(`Snapshot for ${this.deviceData.Name} served from ${source} in ${Date.now() - startedAt}ms`);
+        callback(undefined, image);
+      },
+      (error) => {
+        const message = redactCredentials(error instanceof Error ? error.message : String(error));
+        this.log.error(`Error fetching snapshot for ${this.deviceData.Name} after ${Date.now() - startedAt}ms: ${message}`);
+        callback(new Error(message));
+      },
+    );
   }
 
   async prepareStream(request: PrepareStreamRequest, callback: PrepareStreamCallback): Promise<void> {
@@ -272,7 +322,16 @@ export class StreamingDelegate implements CameraStreamingDelegate {
     callback(undefined, response);
   }
 
-  private getCommand(videoInfo: VideoInfo, audioInfo: AudioInfo, sessionId: string): Array<string> {
+  /**
+   * @param bufferedInput - ffmpeg input args from the stream buffer, or null to read from
+   *   the camera directly
+   */
+  private getCommand(
+    videoInfo: VideoInfo,
+    audioInfo: AudioInfo,
+    sessionId: string,
+    bufferedInput: string[] | null = null,
+  ): Array<string> {
     const sessionInfo = this.pendingSessions[sessionId];
     const videoPort = sessionInfo.videoPort;
     const returnVideoPort = sessionInfo.returnVideoPort;
@@ -288,13 +347,13 @@ export class StreamingDelegate implements CameraStreamingDelegate {
     const audioSsrc = sessionInfo.audioSSRC;
     const audioSRTP = sessionInfo.audioSRTP.toString('base64');
 
-    const videoCodecArgs = this.getVideoCodecArgs(videoInfo);
+    const videoCodecArgs = this.getVideoCodecArgs(videoInfo, bufferedInput !== null);
 
     const audioPayloadType = audioInfo.pt;
     const audioMaxBitrate = audioInfo.max_bit_rate;
     const sampleRate = audioInfo.sample_rate;
 
-    let command = [
+    const input = bufferedInput ?? [
       '-rtsp_transport', 'tcp',
       // ffmpeg's defaults (5s analyzeduration, multi-MB probesize) spend real time
       // analyzing the input before producing any output, which is unnecessary for an
@@ -304,8 +363,14 @@ export class StreamingDelegate implements CameraStreamingDelegate {
       // it up. This is still a large reduction from the 5s/multi-MB defaults.
       '-probesize', '32768',
       '-analyzeduration', '500000',
-      '-use_wallclock_as_timestamps', '1',
       '-i', getRtspUrl(this.deviceData),
+    ];
+
+    let command = [
+      // For buffered input this also makes the frames since the last keyframe play at
+      // once, so live view catches up instead of staying behind by that much.
+      '-use_wallclock_as_timestamps', '1',
+      ...input,
       '-map', '0:0',
       ...videoCodecArgs,
       '-an',
@@ -391,10 +456,14 @@ export class StreamingDelegate implements CameraStreamingDelegate {
     return command;
   }
 
-  private getVideoCodecArgs(videoInfo: VideoInfo): Array<string> {
+  private getVideoCodecArgs(videoInfo: VideoInfo, buffered: boolean): Array<string> {
     if (this.videoCodec === 'h264') {
       this.log.debug(`Live view for ${this.deviceData.Name}: passing H264 through unchanged`);
-      return ['-c:v', 'copy', '-pix_fmt', 'yuv420p'];
+      return [
+        '-c:v', 'copy', '-pix_fmt', 'yuv420p',
+        // mp4 can keep SPS/PPS outside the frames, where HomeKit would never see them.
+        ...(buffered ? ['-bsf:v', 'h264_mp4toannexb'] : []),
+      ];
     }
 
     if (this.videoCodec && !this.warnedAboutTranscoding) {
@@ -441,18 +510,10 @@ export class StreamingDelegate implements CameraStreamingDelegate {
         break;
       }
 
-      const ffmpegCommand = this.getCommand(video, audio, sessionId);
-      const ffmpeg = new FfmpegProcess(
-        'STREAM',
-        ffmpegCommand,
-        this.log,
-        callback,
-        this,
-        sessionId,
-        false,
-      );
-      this.log.info(`Streaming started for ${this.deviceData.Name}`);
-      this.ongoingSessions[sessionId] = ffmpeg;
+      this.startStream(video, audio, sessionId, callback).catch((error) => {
+        this.log.error(`Failed to start streaming for ${this.deviceData.Name}:`, (error as Error).message);
+        callback(error as Error);
+      });
       break; }
     case StreamRequestTypes.RECONFIGURE:
       // not implemented
@@ -464,6 +525,31 @@ export class StreamingDelegate implements CameraStreamingDelegate {
       callback();
       break;
     }
+  }
+
+  private async startStream(
+    video: VideoInfo,
+    audio: AudioInfo,
+    sessionId: string,
+    callback: StreamRequestCallback,
+  ): Promise<void> {
+    const bufferedInput = await this.streamBuffer?.getInput(0) ?? null;
+    if (!this.pendingSessions[sessionId]) {
+      // HomeKit stopped the stream while the input was being set up.
+      callback(new Error('Stream was stopped before it started'));
+      return;
+    }
+    const ffmpegCommand = this.getCommand(video, audio, sessionId, bufferedInput);
+    this.ongoingSessions[sessionId] = new FfmpegProcess(
+      'STREAM',
+      ffmpegCommand,
+      this.log,
+      callback,
+      this,
+      sessionId,
+      false,
+    );
+    this.log.info(`Streaming started for ${this.deviceData.Name}${bufferedInput ? ' (from buffer)' : ''}`);
   }
 
   public stopStream(sessionId: string): void {

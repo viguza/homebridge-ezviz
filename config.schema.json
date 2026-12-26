@@ -1468,6 +1468,12 @@
         "type": "boolean",
         "default": false
       },
+      "fastLiveView": {
+        "title": "Fast Live View",
+        "description": "Keeps a stream open to every camera so live view and snapshots appear almost instantly, instead of waiting for the camera to connect and send a full picture. Uses constant network traffic and one background ffmpeg process per camera. Not applied to battery cameras or doorbells. Cameras recording with HomeKit Secure Video get this either way.",
+        "type": "boolean",
+        "default": false
+      },
       "motionPollInterval": {
         "title": "Motion Poll Interval (seconds)",
         "description": "How often each camera's alarm history is checked for motion, as a fallback for alerts MQTT push doesn't deliver. Lower values catch those alerts sooner but make one more request to EZVIZ's cloud per camera each time. 5 to 300 seconds.",

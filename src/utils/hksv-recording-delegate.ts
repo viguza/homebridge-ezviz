@@ -34,7 +34,7 @@ function buildRecordingArgs(input: string[], configuration: CameraRecordingConfi
   const { parameters, resolution } = configuration.videoCodec;
   const profile = h264ProfileName(parameters.profile);
   const level = h264LevelName(parameters.level);
-  const fps = resolution[2];
+  const [width, height, fps] = resolution;
   // HKSV fragments must start with a keyframe and run for mediaContainerConfiguration's
   // fragmentLength; the selected iFrameInterval is HomeKit's negotiated keyframe cadence
   // for that, so force real keyframes at that rate rather than relying on -g alone.
@@ -42,8 +42,12 @@ function buildRecordingArgs(input: string[], configuration: CameraRecordingConfi
 
   const args = [
     ...input,
+    '-map', '0:v:0',
     '-an',
     '-c:v', 'libx264',
+    // EZVIZ main streams can be 2K+, more than HomeKit asked for (and than the H264
+    // level below allows), and encoding all of it makes every fragment slower to arrive.
+    '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2`,
     '-pix_fmt', 'yuv420p',
     '-profile:v', profile,
     '-level:v', level,
@@ -59,6 +63,7 @@ function buildRecordingArgs(input: string[], configuration: CameraRecordingConfi
 
   if (includeAudio) {
     const audioArgs = [
+      '-map', '0:a:0?',
       '-c:a', 'aac',
       '-profile:a', configuration.audioCodec.type === AudioRecordingCodecType.AAC_LC ? 'aac_low' : 'aac_eld',
       '-ar', `${sampleRateHz(configuration.audioCodec.samplerate)}`,
@@ -85,7 +90,6 @@ function buildRecordingArgs(input: string[], configuration: CameraRecordingConfi
 export class HksvRecordingDelegate implements CameraRecordingDelegate {
   private configuration?: CameraRecordingConfiguration;
   private active = false;
-  private readonly prebuffer: HksvPrebuffer;
   // Keyed by streamId: HomeKit can request a new recording stream before the previous
   // one's generator has finished draining, so a single shared field would get
   // overwritten and closeRecordingStream() would end up killing the wrong process,
@@ -97,9 +101,8 @@ export class HksvRecordingDelegate implements CameraRecordingDelegate {
     private readonly cameraName: string,
     private readonly log: Logging,
     private readonly getRecordingAudioActive: () => boolean,
-  ) {
-    this.prebuffer = new HksvPrebuffer(rtspUrl, cameraName, log);
-  }
+    private readonly prebuffer = new HksvPrebuffer(rtspUrl, cameraName, log),
+  ) {}
 
   updateRecordingActive(active: boolean): void {
     this.log.debug(`HKSV recording ${active ? 'enabled' : 'disabled'} for ${this.cameraName}`);
@@ -125,9 +128,14 @@ export class HksvRecordingDelegate implements CameraRecordingDelegate {
     }
 
     const includeAudio = this.getRecordingAudioActive();
-    const input = this.active
-      ? await this.prebuffer.getRecordingInput(configuration.prebufferLength ?? HKSV_PREBUFFER_LENGTH_MS)
-      : ['-rtsp_transport', 'tcp', '-i', this.rtspUrl];
+    // Right after startup or a camera reconnect there's nothing buffered yet. Recording
+    // from the camera directly loses the pre-roll but still captures the event.
+    const buffered = this.active
+      ? await this.prebuffer.getInput(configuration.prebufferLength ?? HKSV_PREBUFFER_LENGTH_MS)
+      : null;
+    const input = buffered ?? [
+      '-rtsp_transport', 'tcp', '-probesize', '32768', '-analyzeduration', '500000', '-i', this.rtspUrl,
+    ];
 
     const videoProcessor = (pathToFfmpeg as unknown as string) || 'ffmpeg';
     const args = buildRecordingArgs(input, configuration, includeAudio);

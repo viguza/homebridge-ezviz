@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { Server } from 'net';
+import { connect, Server, Socket } from 'net';
 import { PassThrough } from 'stream';
 import { Logging } from 'homebridge';
 
@@ -12,6 +12,7 @@ jest.mock('child_process', () => ({
 
 import { spawn } from 'child_process';
 import { HksvPrebuffer } from '../../src/utils/hksv-prebuffer';
+import { box, ftyp, moof, moov, NON_SYNC, SYNC } from '../test-utils/fake-mp4';
 
 describe('HksvPrebuffer', () => {
   afterEach(() => {
@@ -72,5 +73,119 @@ describe('HksvPrebuffer', () => {
     } finally {
       prebuffer.stop();
     }
+  });
+
+  describe('with a running camera stream', () => {
+    const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
+    const frame = (name: string, flags = NON_SYNC, track = 1) =>
+      Buffer.concat([moof(track, flags), box('mdat', Buffer.from(name))]);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    let prebuffer: HksvPrebuffer;
+    let camera: Socket;
+    let now: number;
+
+    /** Sends camera output to the prebuffer the way its ffmpeg would. */
+    async function send(at: number, ...data: Buffer[]): Promise<void> {
+      now = at;
+      camera.write(Buffer.concat(data));
+      await settle();
+    }
+
+    /** Plays the part of the ffmpeg given the input args. */
+    async function read(input: string[] | null): Promise<{ socket: Socket; text: () => string }> {
+      const port = Number(new URL(input![input!.length - 1]).port);
+      const chunks: Buffer[] = [];
+      const socket = connect(port, '127.0.0.1');
+      socket.on('data', (chunk) => chunks.push(chunk));
+      await settle();
+      return { socket, text: () => (Buffer.concat(chunks).toString('latin1').match(/ftyp|moov|<\w+>/g) ?? []).join(' ') };
+    }
+
+    beforeEach(async () => {
+      now = 100_000;
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+      prebuffer = new HksvPrebuffer('rtsp://user:pass@camera/', 'Garage', log);
+      (spawn as unknown as jest.Mock).mockClear();
+      await prebuffer.start();
+      const args = (spawn as unknown as jest.Mock).mock.calls[0][1] as string[];
+      camera = connect(Number(new URL(args[args.length - 1]).port), '127.0.0.1');
+      await settle();
+    });
+
+    afterEach(() => {
+      camera.destroy();
+      prebuffer.stop();
+      jest.restoreAllMocks();
+    });
+
+    test('offers no input until a keyframe has arrived, so callers read the camera directly', async () => {
+      expect(await prebuffer.getInput(4000)).toBeNull();
+      await send(100_000, ftyp, moov, frame('<p0>'));
+      expect(await prebuffer.getInput(4000)).toBeNull();
+      expect(prebuffer.getLatestKeyframe()).toBeNull();
+      expect(prebuffer.videoCodec).toBe('h264');
+
+      await send(100_100, frame('<k1>', SYNC));
+      const recording = await read(await prebuffer.getInput(4000));
+      expect(recording.text()).toBe('ftyp moov <k1>');
+      recording.socket.destroy();
+    });
+
+    test('live view starts at the latest keyframe, recordings cover the whole pre-roll', async () => {
+      await send(100_000, ftyp, moov, frame('<k1>', SYNC), frame('<p1>'));
+      await send(103_000, frame('<k2>', SYNC), frame('<a2>', SYNC, 2), frame('<p2>'));
+      await send(106_000, frame('<k3>', SYNC), frame('<p3>'));
+
+      const live = await read(await prebuffer.getInput(0));
+      const recording = await read(await prebuffer.getInput(4000));
+      await send(106_100, frame('<p4>'));
+
+      expect(live.text()).toBe('ftyp moov <k3> <p3> <p4>');
+      expect(recording.text()).toBe('ftyp moov <k1> <p1> <k2> <a2> <p2> <k3> <p3> <p4>');
+      live.socket.destroy();
+      recording.socket.destroy();
+    });
+
+    test('drops keyframe groups the pre-roll no longer needs', async () => {
+      await send(100_000, ftyp, moov, frame('<k1>', SYNC));
+      await send(101_000, frame('<k2>', SYNC));
+      await send(105_000, frame('<k3>', SYNC));
+
+      const recording = await read(await prebuffer.getInput(4000));
+      expect(recording.text()).toBe('ftyp moov <k2> <k3>');
+      recording.socket.destroy();
+    });
+
+    test('a snapshot is just the init segment and latest keyframe', async () => {
+      await send(100_000, ftyp, moov, frame('<k1>', SYNC), frame('<p1>'));
+      expect(prebuffer.getLatestKeyframe()).toEqual(Buffer.concat([ftyp, moov, frame('<k1>', SYNC)]));
+    });
+
+    test('a stalled camera is not served as if it were live', async () => {
+      await send(100_000, ftyp, moov, frame('<k1>', SYNC));
+      now += 5_000;
+      expect(prebuffer.getLatestKeyframe()).toBeNull();
+      expect(await prebuffer.getInput(0)).toBeNull();
+    });
+
+    test('ends readers when the camera connection drops instead of leaving them waiting', async () => {
+      await send(100_000, ftyp, moov, frame('<k1>', SYNC));
+      const live = await read(await prebuffer.getInput(0));
+      const closed = new Promise((resolve) => live.socket.once('close', resolve));
+
+      (spawn as unknown as jest.Mock).mock.results[0].value.emit('exit', 1, null);
+      await closed;
+      expect(prebuffer.isReady()).toBe(false);
+    });
+  });
+
+  test('keeps running when HKSV stops if live view wants it always on', async () => {
+    const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
+    const prebuffer = new HksvPrebuffer('rtsp://user:pass@camera/', 'Garage', log, true);
+    (spawn as unknown as jest.Mock).mockClear();
+    await prebuffer.start();
+    prebuffer.stop();
+    expect((spawn as unknown as jest.Mock).mock.results[0].value.kill).not.toHaveBeenCalled();
+    (prebuffer as unknown as { server: Server }).server.close();
   });
 });

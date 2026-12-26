@@ -46,6 +46,7 @@ jest.mock('../../src/utils/mp4-parser', () => ({
 }));
 
 import { spawn } from 'child_process';
+import { HksvPrebuffer } from '../../src/utils/hksv-prebuffer';
 import { HksvRecordingDelegate } from '../../src/utils/hksv-recording-delegate';
 
 const testConfiguration: CameraRecordingConfiguration = {
@@ -160,6 +161,41 @@ describe('HksvRecordingDelegate', () => {
     expect(cp.kill).toHaveBeenCalledTimes(1);
     expect(cp.kill).not.toHaveBeenCalledWith('SIGKILL');
 
+    gen.return(undefined);
+  });
+
+  test('scales to the resolution HomeKit selected', () => {
+    const delegate = new HksvRecordingDelegate('rtsp://camera/', 'Garage', createLogger(), () => false);
+    delegate.updateRecordingConfiguration(testConfiguration);
+    const gen = startStream(delegate, 1);
+
+    const args = (spawn as unknown as jest.Mock).mock.calls[0][1] as string[];
+    expect(args[args.indexOf('-vf') + 1]).toBe('scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2');
+    expect(args).toContain('-an');
+
+    delegate.closeRecordingStream(1, undefined);
+    spawnedProcesses[0].simulateExit();
+    gen.return(undefined);
+  });
+
+  test('records from the camera, with audio, while the prebuffer has nothing to offer yet', async () => {
+    const prebuffer = { start: jest.fn(async () => undefined), stop: jest.fn(), getInput: jest.fn(async () => null) };
+    const delegate = new HksvRecordingDelegate(
+      'rtsp://camera/', 'Garage', createLogger(), () => true, prebuffer as unknown as HksvPrebuffer);
+    delegate.updateRecordingConfiguration(testConfiguration);
+    delegate.updateRecordingActive(true);
+    const gen = startStream(delegate, 1);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const args = (spawn as unknown as jest.Mock).mock.calls[0][1] as string[];
+    expect(prebuffer.getInput).toHaveBeenCalledWith(4000);
+    expect(args[args.indexOf('-i') + 1]).toBe('rtsp://camera/');
+    expect(args).toEqual(expect.arrayContaining(['-map', '0:a:0?', '-c:a', 'aac']));
+    expect(args).not.toContain('-an');
+
+    delegate.closeRecordingStream(1, undefined);
+    spawnedProcesses[0].simulateExit();
     gen.return(undefined);
   });
 });
