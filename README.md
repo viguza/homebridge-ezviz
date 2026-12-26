@@ -117,6 +117,7 @@ Add the following to your Homebridge `config.json` file:
 | `plugs` | array | No | Array of smart plug configurations |
 | `enableHksv` | boolean | No | Enables HomeKit Secure Video recording for every camera (default: false). Requires a HomeKit Hub (Apple TV/HomePod) and iCloud+ storage; runs a continuous background ffmpeg prebuffer process per camera |
 | `motionPollInterval` | number | No | Seconds between checks of each camera's alarm history, the fallback for motion alerts that MQTT push doesn't deliver (default: 30, range 5–300). Lower values catch those alerts sooner but make one more request to EZVIZ's cloud per camera each time |
+| `securitySystem` | object | No | Security System (alarm mode) settings, see below |
 
 ### Camera Configuration
 
@@ -133,6 +134,80 @@ Add the following to your Homebridge `config.json` file:
 |--------|------|----------|-------------|
 | `serial` | string | Yes | Smart plug serial number |
 | `code` | string | Yes | Smart plug verification code |
+
+### RTSP Check
+
+EZVIZ firmware can disable RTSP (for example after a power cut or an update), which breaks live view and snapshots. With `rtspCheck` enabled, the plugin checks every camera's RTSP port at a regular interval (an RTSP `OPTIONS` request: no stream is opened). Cameras that do not answer at all (offline, other network) are ignored.
+
+When RTSP is found disabled (the camera answers but its RTSP port does not):
+
+- **Without `autoEnable`**: a warning is logged, with the steps to re-enable RTSP in the EZVIZ app.
+- **With `autoEnable`**: the plugin logs into the camera over the local network (SDK port 8000, user `admin`, the camera's verification code), reads its service settings, switches only RTSP on, checks the camera's acknowledgment, reads the setting back, then checks the RTSP port again 10 s later. This is what the EZVIZ app does in *LAN Live View > Local Service Settings*.
+
+```json
+"rtspCheck": {
+  "enabled": true,
+  "interval": 300,
+  "autoEnable": true,
+  "sdkPort": 8000
+}
+```
+
+Safeguards: at most one attempt per camera every 10 minutes; no automatic retry of a write; after a refused login (wrong verification code), automatic attempts stop for that camera until Homebridge restarts, because repeated wrong logins lock the camera account. Cameras without a verification code in the plugin settings are only reported.
+
+The local protocol is implemented in TypeScript in `src/utils/ezviz-lan-sdk.ts`, ported from [pyEzvizApi](https://github.com/RenierM26/pyEzvizApi) (Apache 2.0), which obtained it by reverse engineering. Upstream, switching RTSP this way is hardware-validated on an EZVIZ C3X; other models may differ. No native library is needed: it works on any CPU, including Raspberry Pi.
+
+### Security System Configuration
+
+EZVIZ only has two usable alarm states (off / on); HomeKit has four.
+
+| HomeKit state | EZVIZ | Written defence mode (default) |
+|---|---|---|
+| Home (0) | off | `1` HOME_MODE |
+| Disarmed (3) | off | `1` HOME_MODE |
+| Away (1) | on | `2` AWAY_MODE |
+| Night (2) | on | `2` AWAY_MODE |
+
+Synchronisation rules:
+
+- **Change in HomeKit**: written to EZVIZ immediately; HomeKit keeps the exact state chosen (Home stays Home, Night stays Night).
+- **No change**: polls never modify either side. The plugin never writes to EZVIZ on its own.
+- **Change in the EZVIZ app** (or an EZVIZ schedule): copied to HomeKit once two consecutive readings agree.
+  - `stateful` (default): HomeKit returns to the last state used on that side. Armed from EZVIZ → Away or Night, whichever you last used. Disarmed from EZVIZ → Home or Disarmed, whichever you last used.
+  - `stateless`: AWAY_MODE → Away, SLEEP_MODE → Night, off → `externalOffState` (Disarmed by default).
+- Readings taken less than 30 s after a HomeKit change, and readings EZVIZ returns as UNSET (also returned when the response has no mode), are ignored.
+
+```json
+"securitySystem": {
+  "enabled": true,
+  "name": "Alarm Mode",
+  "hasHomeMode": true,
+  "hasNightMode": true,
+  "defaultState": "disarmed",
+  "accessoryIsStateful": true,
+  "awayArmingDelay": 0,
+  "pollInterval": 60,
+  "externalChangeMode": "stateful",
+  "externalOffState": "disarmed",
+  "ezvizOffMode": 1,
+  "ezvizOnMode": 2
+}
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `enabled` | `true` | Expose the Security System accessory |
+| `name` | `Alarm Mode` | Accessory name (applies to newly created accessories) |
+| `hasHomeMode` | `true` | Offer Home in HomeKit. When `false`, Home is replaced by Disarmed (saved state, default state, changes from EZVIZ) |
+| `hasNightMode` | `true` | Offer Night in HomeKit |
+| `defaultState` | `disarmed` | `armedstay`, `armedaway`, `armednight` or `disarmed`. HomeKit state used when nothing is saved; never sent to EZVIZ |
+| `accessoryIsStateful` | `true` | Keep the HomeKit state across Homebridge restarts |
+| `awayArmingDelay` | `0` | Seconds before Away is armed (0–60) |
+| `pollInterval` | `60` | Seconds between EZVIZ readings (15–300) |
+| `externalChangeMode` | `stateful` | `stateful`: restore the last HomeKit state used on that side. `stateless`: EZVIZ-native state |
+| `externalOffState` | `disarmed` | Stateless only: HomeKit state when switched off from EZVIZ (`disarmed` or `armedstay`) |
+| `ezvizOffMode` | `1` | Raw EZVIZ mode written for off (`1` HOME_MODE, or `0` UNSET_MODE) |
+| `ezvizOnMode` | `2` | Raw EZVIZ mode written for on (`2` AWAY_MODE, or `3` SLEEP_MODE) |
 
 ### Region Codes
 
@@ -181,6 +256,9 @@ The plugin ships ffmpeg through the `ffmpeg-for-homebridge` package, which downl
 
 #### Motion Is Detected Late
 Motion normally arrives in real time over EZVIZ's MQTT push service, with a poll every 30 seconds as a fallback (adjustable with `motionPollInterval`, down to 5 seconds). Look for `MQTT push connected — real-time alerts active` in the log at startup. If it's missing, or the motion log lines show `(poll)` instead of `(MQTT)`, only the fallback is working; enable Debug mode and check the `MQTT` log lines to see why
+
+#### No Snapshot When the Alarm Is Armed
+When the alarm is armed, motion alarms carry a picture that the plugin serves as the camera snapshot. With "Video & Picture Encryption" on, these pictures are encrypted; the plugin decrypts them with the camera's verification code (`code` in the camera settings). If the log shows `Cannot decrypt alarm picture`, the verification code in the plugin settings is wrong. Any picture that cannot be decrypted falls back to a live RTSP grab.
 
 #### Smart Plug Not Responding
 - Verify the verification code is correct

@@ -2,6 +2,7 @@ import type { API, Characteristic, DynamicPlatformPlugin, Logging, PlatformAcces
 import { SmartPlug } from './accessories/smart-plug.js';
 import { IPCamera } from './accessories/ip-camera.js';
 import { SecuritySystemAccessory } from './accessories/security-system.js';
+import { RtspMonitor } from './utils/rtsp-monitor.js';
 import {
   CameraMotionSensor,
   DEFAULT_MOTION_POLL_INTERVAL_S,
@@ -37,6 +38,8 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
   private lastMqttSelfHealAt = 0;
   private pollIntervalSeconds: number | undefined;
   private ezvizAPI: EZVIZAPI | null = null;
+  private rtspMonitor: RtspMonitor | null = null;
+  private cameraDevices: DeviceData[] = [];
   // Latest alarm snapshot URL per device serial, used as a fast path for HomeKit
   // snapshot requests shortly after a motion event instead of a live RTSP grab.
   private readonly alarmSnapshots: Map<string, AlarmSnapshot> = new Map();
@@ -49,6 +52,7 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
     this.Service = api.hap.Service;
     this.Characteristic = api.hap.Characteristic;
     this.api.on('didFinishLaunching', this.didFinishLaunching.bind(this));
+    this.api.on('shutdown', () => this.rtspMonitor?.stop());
     this.log.debug('Finished initializing platform:', this.config.name);
   }
 
@@ -209,21 +213,33 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
         }
       }
 
-      // Create a single alarm mode (security system) accessory
-      const alarmUuid = this.api.hap.uuid.generate('EZVIZ-AlarmMode');
-      const existingAlarmAccessory = this.accessories.get(alarmUuid);
-
-      if (existingAlarmAccessory) {
-        this.log.debug('Restoring existing alarm mode accessory from cache');
-        new SecuritySystemAccessory(ezvizAPI, this, existingAlarmAccessory);
-      } else {
-        this.log.info('Adding new alarm mode accessory');
-        const alarmAccessory = new this.api.platformAccessory('Alarm Mode', alarmUuid);
-        this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [alarmAccessory]);
-        new SecuritySystemAccessory(ezvizAPI, this, alarmAccessory);
+      // RTSP check (general setting): one check per camera at each interval.
+      this.cameraDevices = devices.filter((d) => CAMERA_DEVICE_TYPES.has(d.Type as DeviceTypes));
+      if (this.config.rtspCheck?.enabled && !this.rtspMonitor) {
+        this.rtspMonitor = new RtspMonitor(this.log, this.config.rtspCheck, () => this.cameraDevices);
+        this.rtspMonitor.start();
       }
 
-      this.discoveredCacheUUIDs.push(alarmUuid);
+      // Create a single alarm mode (security system) accessory, unless disabled in config.
+      // When disabled, its UUID is not added to discoveredCacheUUIDs, so a cached one is removed below.
+      const securityConfig = this.config.securitySystem ?? {};
+      if (securityConfig.enabled !== false) {
+        const alarmUuid = this.api.hap.uuid.generate('EZVIZ-AlarmMode');
+        const existingAlarmAccessory = this.accessories.get(alarmUuid);
+
+        if (existingAlarmAccessory) {
+          this.log.debug('Restoring existing alarm mode accessory from cache');
+          new SecuritySystemAccessory(ezvizAPI, this, existingAlarmAccessory, securityConfig);
+        } else {
+          this.log.info('Adding new alarm mode accessory');
+          const alarmName = securityConfig.name?.trim() || 'Alarm Mode';
+          const alarmAccessory = new this.api.platformAccessory(alarmName, alarmUuid);
+          this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [alarmAccessory]);
+          new SecuritySystemAccessory(ezvizAPI, this, alarmAccessory, securityConfig);
+        }
+
+        this.discoveredCacheUUIDs.push(alarmUuid);
+      }
 
       // Remove accessories that are no longer available
       for (const [uuid, accessory] of this.accessories) {
