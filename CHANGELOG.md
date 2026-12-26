@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `securitySystem` settings for the Alarm Mode accessory: hide or rename it, choose which modes HomeKit offers, delay arming Away, and more ([#63](https://github.com/viguza/homebridge-ezviz/issues/63), thanks @mathevin)
 - `rtspCheck` setting (off by default) that regularly checks whether RTSP is still on, since some cameras turn it off after a power cut. It logs a warning with the steps to turn it back on ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
+- `motionPollInterval` can now also be set on a single camera, so a doorbell that triggers automations can be checked every 5 seconds without polling every camera that often ([#62](https://github.com/viguza/homebridge-ezviz/issues/62))
 
 ### Changed
 - Live view and snapshots appear almost instantly on regular IP cameras. The plugin now keeps one stream open to each of them and starts from the latest full picture, instead of connecting and waiting for the camera to send the next one. HomeKit Secure Video recordings share that same stream. This uses constant local network traffic and one lightweight background ffmpeg process per camera. Battery cameras, doorbells and peepholes are left out so their batteries aren't drained
@@ -19,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A change made in the EZVIZ app reaches HomeKit after two readings in a row agree, so within about two minutes by default
 
 ### Fixed
+- Every user's plugin registered with EZVIZ's push service as the same device. It now uses your account's own identity, which may help with real-time alerts that stop arriving ([#62](https://github.com/viguza/homebridge-ezviz/issues/62))
 - Alarm pictures were passed to HomeKit still encrypted when the camera has "Video & Picture Encryption" on, which this plugin asks for. They're now decrypted with the camera's verification code ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
 - The Alarm Mode tile could stay on "Disarming..." when EZVIZ was slow to answer ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
 - HomeKit Secure Video recordings came out empty when motion happened before the prebuffer was ready, such as right after a restart or a camera reconnecting

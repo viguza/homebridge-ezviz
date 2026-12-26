@@ -290,7 +290,12 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
     // matched on that.
     const serial = device.DeviceInfo.deviceSerial;
     const service = camera.getMotionService();
-    const sensor = new CameraMotionSensor(ezvizAPI, this, service, serial, device.Name, this.motionPollIntervalSeconds());
+    const interval = this.clampPollInterval(
+      (device.HBConfig as CameraConfig | undefined)?.motionPollInterval,
+      this.motionPollIntervalSeconds(),
+      `motionPollInterval for ${device.Name}`,
+    );
+    const sensor = new CameraMotionSensor(ezvizAPI, this, service, serial, device.Name, interval);
 
     const sensors = this.motionSensors.get(serial) ?? [];
     sensors.push(sensor);
@@ -298,28 +303,34 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
   }
 
   /**
-   * The configured motion poll interval, clamped to the supported range. Very short
-   * intervals multiply requests to EZVIZ's cloud (one per camera per poll), so values
-   * outside the range are clamped with a warning, logged once.
+   * The platform-wide motion poll interval. Resolved once, so a bad value is only
+   * reported once however many cameras use it.
    */
   private motionPollIntervalSeconds(): number {
-    if (this.pollIntervalSeconds !== undefined) {
-      return this.pollIntervalSeconds;
+    this.pollIntervalSeconds ??= this.clampPollInterval(
+      this.config.motionPollInterval, DEFAULT_MOTION_POLL_INTERVAL_S, 'motionPollInterval',
+    );
+    return this.pollIntervalSeconds;
+  }
+
+  /**
+   * Clamps a poll interval to the supported range, with a warning. Very short intervals
+   * multiply requests to EZVIZ's cloud (one per camera per poll).
+   */
+  private clampPollInterval(configured: unknown, fallback: number, label: string): number {
+    if (configured === undefined || configured === null) {
+      return fallback;
     }
-    const configured = this.config.motionPollInterval;
-    let seconds = DEFAULT_MOTION_POLL_INTERVAL_S;
-    if (typeof configured === 'number' && Number.isFinite(configured)) {
-      seconds = Math.min(MAX_MOTION_POLL_INTERVAL_S, Math.max(MIN_MOTION_POLL_INTERVAL_S, Math.round(configured)));
-      if (seconds !== configured) {
-        this.log.warn(
-          `motionPollInterval ${configured} is outside ${MIN_MOTION_POLL_INTERVAL_S}-${MAX_MOTION_POLL_INTERVAL_S} seconds, ` +
-          `using ${seconds}`,
-        );
-      }
-    } else if (configured !== undefined) {
-      this.log.warn(`motionPollInterval must be a number of seconds, using the default of ${seconds}`);
+    if (typeof configured !== 'number' || !Number.isFinite(configured)) {
+      this.log.warn(`${label} must be a number of seconds, using ${fallback}`);
+      return fallback;
     }
-    this.pollIntervalSeconds = seconds;
+    const seconds = Math.min(MAX_MOTION_POLL_INTERVAL_S, Math.max(MIN_MOTION_POLL_INTERVAL_S, Math.round(configured)));
+    if (seconds !== configured) {
+      this.log.warn(
+        `${label} ${configured} is outside ${MIN_MOTION_POLL_INTERVAL_S}-${MAX_MOTION_POLL_INTERVAL_S} seconds, using ${seconds}`,
+      );
+    }
     return seconds;
   }
 
@@ -437,6 +448,7 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
         creds.username,
         (serial, pictureUrl) => this.handleMqttAlarm(serial, pictureUrl),
         this.log,
+        creds.featureCode,
       );
       await this.mqttClient.connect();
       this.log.info('MQTT push connected — real-time alerts active, polling continues as fallback');

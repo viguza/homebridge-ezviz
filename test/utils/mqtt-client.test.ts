@@ -92,8 +92,10 @@ describe('EzvizMqttClient connection logging', () => {
     (mqtt.connect as jest.Mock).mockReturnValue(socket);
     const log = { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() } as unknown as Logging;
 
-    const client = new EzvizMqttClient('push.example', 'session', 'user', jest.fn(), log);
+    const client = new EzvizMqttClient('push.example', 'session', 'user', jest.fn(), log, 'account-id');
     await client.connect();
+    // Not a constant shared by every user (#62).
+    expect(new URLSearchParams((axios.post as jest.Mock).mock.calls[0][1]).get('mac')).toBe('account-id');
 
     socket.emit('connect', { sessionPresent: false });
     expect(log.info).not.toHaveBeenCalled();

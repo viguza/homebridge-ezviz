@@ -1432,6 +1432,13 @@
               "type": "string",
               "required": true
             },
+            "motionPollInterval": {
+              "title": "Motion Poll Interval (seconds)",
+              "description": "Only for this camera, 5 to 300 seconds. Leave empty to use the general setting. Useful for a doorbell or a camera whose motion triggers automations.",
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 300
+            },
             "dualCamera": {
               "title": "Dual Camera",
               "description": "Enable this if your device has multiple physical cameras (e.g., H9c dual camera). This will create separate accessories for each camera lens.",
