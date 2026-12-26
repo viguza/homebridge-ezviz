@@ -11,10 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nothing yet
 
 ### Changed
-- Nothing yet
+- Live view and snapshots appear almost instantly on regular IP cameras. The plugin now keeps one stream open to each of them and starts from the latest full picture, instead of connecting and waiting for the camera to send the next one. HomeKit Secure Video recordings share that same stream. This uses constant local network traffic and one lightweight background ffmpeg process per camera. Battery cameras, doorbells and peepholes are left out so their batteries aren't drained
+- Snapshots without a prebuffer are faster: ffmpeg no longer spends about two seconds analyzing the stream first, simultaneous requests share one connection, and a slow alarm picture download no longer delays the live grab
+- Motion alerts use the picture named in EZVIZ's push message right away, instead of looking it up in the alarm history first
 
 ### Fixed
-- Nothing yet
+- Alarm pictures were passed to HomeKit still encrypted when the camera has "Video & Picture Encryption" on, which this plugin asks for. They're now decrypted with the camera's verification code
+- HomeKit Secure Video recordings came out empty when motion happened before the prebuffer was ready, such as right after a restart or a camera reconnecting
+- HomeKit Secure Video recordings had no sound even with audio recording turned on
+- HomeKit Secure Video recordings ignored the resolution HomeKit selected and encoded the camera's full resolution, using much more CPU on 2K+ cameras
+- HomeKit Secure Video: a camera that stopped responding without closing its connection left the prebuffer stuck. It now reconnects
+- Reconnection attempts to a camera that stays unreachable are now spaced out, up to 5 minutes apart, instead of repeating every 10 seconds
 
 ### Removed
 - Nothing yet

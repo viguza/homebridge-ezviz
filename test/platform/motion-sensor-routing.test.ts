@@ -222,6 +222,26 @@ describe('motion sensor event routing', () => {
   });
 });
 
+describe('EZVIZPlatform alarm pictures', () => {
+  test('a pushed picture is in place before motion triggers, without an alarm-history lookup', () => {
+    const { platform } = buildHarness();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const internals = platform as any;
+    internals.ezvizAPI = { getLatestAlarm: jest.fn().mockResolvedValue(null) };
+    let atTrigger: string | undefined;
+    internals.motionSensors.set('BATT001', [{ onMqttAlarm: () => {
+      atTrigger = platform.getAlarmSnapshot('BATT001')?.url;
+    } }]);
+
+    internals.handleMqttAlarm('BATT001', 'https://pic');
+    expect(atTrigger).toBe('https://pic');
+    expect(internals.ezvizAPI.getLatestAlarm).not.toHaveBeenCalled();
+
+    internals.handleMqttAlarm('BATT001');
+    expect(internals.ezvizAPI.getLatestAlarm).toHaveBeenCalledWith('BATT001');
+  });
+});
+
 describe('EZVIZPlatform MQTT self-heal', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   function connectedPlatform(): any {

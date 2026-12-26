@@ -18,7 +18,7 @@ const EXT_INT_FIELDS = new Set([
   'is_dev_video', 'sequence_number',
 ]);
 
-export type MqttMessageCallback = (deviceSerial: string) => void;
+export type MqttMessageCallback = (deviceSerial: string, pictureUrl?: string) => void;
 
 /**
  * Decodes a raw EZVIZ MQTT payload. `ext` normally arrives as a comma-separated string
@@ -187,7 +187,8 @@ export class EzvizMqttClient {
           ? rawMsgId
           : serial;
         this.log.debug(`MQTT message: serial=${serial} alert_type_code=${ext?.alert_type_code} msgId=${msgId}`);
-        this.onMessage(serial);
+        const pictureUrl = ext?.default_pic_url;
+        this.onMessage(serial, typeof pictureUrl === 'string' && /^https?:\/\//.test(pictureUrl) ? pictureUrl : undefined);
       } catch (err) {
         this.log.debug('MQTT message decode error:', err, 'raw:', payload.toString('utf-8').slice(0, 200));
       }

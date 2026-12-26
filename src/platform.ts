@@ -311,16 +311,23 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
    * Routes an MQTT push alarm to every motion sensor registered for that device.
    * A dual camera has one sensor per lens sharing a single device serial.
    */
-  private handleMqttAlarm(serial: string): void {
+  private handleMqttAlarm(serial: string, pictureUrl?: string): void {
     const sensors = this.motionSensors.get(serial);
     if (!sensors?.length) {
       this.log.debug(`MQTT: no motion sensor for serial=${serial}, ignoring`);
       return;
     }
+    // HomeKit asks for the notification's snapshot as soon as motion triggers, so the
+    // picture has to be in place first. The push already names it.
+    if (pictureUrl) {
+      this.updateAlarmSnapshot(serial, pictureUrl, Date.now());
+    }
     for (const sensor of sensors) {
       sensor.onMqttAlarm();
     }
-    this.refreshAlarmSnapshot(serial);
+    if (!pictureUrl) {
+      this.refreshAlarmSnapshot(serial);
+    }
   }
 
   /**
@@ -412,7 +419,7 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
         pushAddr,
         creds.sessionId,
         creds.username,
-        (serial) => this.handleMqttAlarm(serial),
+        (serial, pictureUrl) => this.handleMqttAlarm(serial, pictureUrl),
         this.log,
       );
       await this.mqttClient.connect();

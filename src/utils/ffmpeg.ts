@@ -55,13 +55,41 @@ export async function getSnapshot(url: string, customFfmpeg?: string): Promise<B
     // with an ffmpeg error well before execa's own SNAPSHOT_TIMEOUT_MS hard-kills it.
     '-rtsp_transport', 'tcp',
     '-timeout', '5000000',
+    // Same trimmed analysis as live view. ffmpeg's defaults spend around two seconds
+    // measuring the stream before decoding the one frame needed here.
+    '-probesize', '32768',
+    '-analyzeduration', '500000',
     '-i', url,
+    '-map', '0:v:0',
     '-vframes', '1',
     '-f', 'mjpeg',
     '-',
   ];
   const videoProcessor = customFfmpeg || pathToFfmpeg as unknown as string || 'ffmpeg';
   const ff = await execa(videoProcessor, command, { env: process.env, encoding: null, timeout: SNAPSHOT_TIMEOUT_MS });
+  return ff.stdout;
+}
+
+/** Decodes a buffered keyframe to a JPEG no larger than HomeKit asked for. */
+export async function decodeKeyframe(keyframe: Buffer, width: number, height: number, customFfmpeg?: string): Promise<Buffer> {
+  const command = [
+    '-probesize', '32768',
+    '-analyzeduration', '500000',
+    '-f', 'mp4',
+    '-i', 'pipe:0',
+    '-map', '0:v:0',
+    '-vframes', '1',
+    '-vf', `scale=w='min(iw,${width})':h='min(ih,${height})':force_original_aspect_ratio=decrease:force_divisible_by=2`,
+    '-f', 'mjpeg',
+    '-',
+  ];
+  const videoProcessor = customFfmpeg || pathToFfmpeg as unknown as string || 'ffmpeg';
+  const ff = await execa(videoProcessor, command, {
+    env: process.env, encoding: null, input: keyframe, timeout: SNAPSHOT_TIMEOUT_MS,
+  });
+  if (!ff.stdout.length) {
+    throw new Error('ffmpeg decoded no picture');
+  }
   return ff.stdout;
 }
 

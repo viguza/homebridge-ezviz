@@ -179,8 +179,17 @@ The plugin ships ffmpeg through the `ffmpeg-for-homebridge` package, which downl
   ```
 - Or install ffmpeg on the system (for example `sudo apt install ffmpeg` or `brew install ffmpeg`)
 
+#### Live View or Snapshots Are Slow to Appear
+The plugin keeps a stream open to each regular IP camera so live view and snapshots can start right away. For the first few seconds after a restart or a camera reconnecting, they have to wait for the camera instead.
+
+If the connection drops, an open live view closes and has to be reopened, and the plugin reconnects on its own. If the camera also streams to an NVR or another app over RTSP and one of them stops working, the camera may have reached its connection limit. Please report the model if that happens.
+
+Battery cameras, doorbells and peepholes don't get this, since a permanent connection would drain them (`enableHksv` does open one while recording is on). For those, each view waits for the camera to connect and send its next full picture. If the camera lets you change the I-frame interval, a shorter one (1 second) helps
+
 #### Motion Is Detected Late
-Motion normally arrives in real time over EZVIZ's MQTT push service, with a poll every 30 seconds as a fallback (adjustable with `motionPollInterval`, down to 5 seconds). Look for `MQTT push connected — real-time alerts active` in the log at startup. If it's missing, or the motion log lines show `(poll)` instead of `(MQTT)`, only the fallback is working; enable Debug mode and check the `MQTT` log lines to see why
+Motion normally arrives in real time over EZVIZ's MQTT push service, with a poll every 30 seconds as a fallback (adjustable with `motionPollInterval`, down to 5 seconds). Look for `MQTT push connected — real-time alerts active` in the log at startup. If it's missing, or the motion log lines show `(poll)` instead of `(MQTT)`, only the fallback is working; enable Debug mode and check the `MQTT` log lines to see why.
+
+HomeKit notifications normally arrive a little after the EZVIZ app's own, since the alert also has to go through Homebridge and your home hub
 
 #### Smart Plug Not Responding
 - Verify the verification code is correct
