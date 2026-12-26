@@ -1462,6 +1462,130 @@
           }
         }
       },
+      "securitySystem": {
+        "title": "Security System (Alarm Mode)",
+        "description": "EZVIZ only has two alarm states (off/on). HomeKit Home and Disarmed map to EZVIZ off; Away maps to its Away mode and Night to its Sleep mode. Without any change, both sides stay as they are. A change made in the EZVIZ app is copied to HomeKit after two identical readings, restoring the last HomeKit state used on that side (stateful) or the EZVIZ-native state (stateless).",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "title": "Expose Security System accessory",
+            "type": "boolean",
+            "default": true
+          },
+          "name": {
+            "title": "Name",
+            "type": "string",
+            "default": "Alarm Mode",
+            "placeholder": "Alarm Mode"
+          },
+          "hasHomeMode": {
+            "title": "Home Mode",
+            "description": "Offer Home in HomeKit (maps to EZVIZ off, like Disarmed). When off, Home is replaced by Disarmed.",
+            "type": "boolean",
+            "default": true
+          },
+          "hasNightMode": {
+            "title": "Night Mode",
+            "description": "Offer Night in HomeKit (maps to EZVIZ Sleep mode).",
+            "type": "boolean",
+            "default": true
+          },
+          "defaultState": {
+            "title": "Default State",
+            "description": "HomeKit state used when no saved state exists. It is never sent to EZVIZ: if EZVIZ disagrees at the first poll, EZVIZ wins.",
+            "type": "string",
+            "default": "disarmed",
+            "oneOf": [
+              { "title": "Armed - Away", "enum": ["armedaway"] },
+              { "title": "Armed - Home", "enum": ["armedstay"] },
+              { "title": "Armed - Night", "enum": ["armednight"] },
+              { "title": "Disarmed", "enum": ["disarmed"] }
+            ]
+          },
+          "accessoryIsStateful": {
+            "title": "Accessory Is Stateful",
+            "description": "HomeKit state (Home vs Disarmed, Away vs Night) survives a Homebridge restart.",
+            "type": "boolean",
+            "default": true
+          },
+          "awayArmingDelay": {
+            "title": "Away Arming Delay",
+            "description": "Away Mode arming delay in seconds (default 0 = immediate).",
+            "type": "integer",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 60
+          },
+          "pollInterval": {
+            "title": "Poll Interval (seconds)",
+            "description": "How often the EZVIZ alarm state is read (15-300). A change made in the EZVIZ app reaches HomeKit after 2 readings.",
+            "type": "integer",
+            "default": 60,
+            "minimum": 15,
+            "maximum": 300
+          },
+          "externalChangeMode": {
+            "title": "Change made in the EZVIZ app",
+            "description": "Stateful: when EZVIZ is disarmed, HomeKit returns to Home or Disarmed, whichever you used last. Stateless: Away mode -> Away, Sleep mode -> Night, off -> the state chosen below.",
+            "type": "string",
+            "default": "stateful",
+            "oneOf": [
+              { "title": "Stateful (restore last HomeKit state)", "enum": ["stateful"] },
+              { "title": "Stateless (EZVIZ-native state)", "enum": ["stateless"] }
+            ]
+          },
+          "externalOffState": {
+            "title": "HomeKit state when disarmed from EZVIZ (stateless only)",
+            "description": "State shown in HomeKit when the alarm is switched off from the EZVIZ app, in stateless mode.",
+            "type": "string",
+            "default": "disarmed",
+            "oneOf": [
+              { "title": "Disarmed", "enum": ["disarmed"] },
+              { "title": "Armed - Home", "enum": ["armedstay"] }
+            ]
+          },
+          "ezvizOffMode": {
+            "title": "EZVIZ mode used for OFF (advanced)",
+            "description": "Raw EZVIZ defence mode sent for Home/Disarmed. Keep Home Mode unless your device behaves differently: Unset is reported as armed on tested hardware.",
+            "type": "integer",
+            "default": 1,
+            "oneOf": [
+              { "title": "1 - Home Mode (recommended)", "enum": [1] },
+              { "title": "0 - Unset Mode", "enum": [0] }
+            ]
+          },
+          "ezvizNightMode": {
+            "title": "EZVIZ mode used for Night (advanced)",
+            "description": "Raw EZVIZ defence mode sent for Night. With Away, EZVIZ can't tell Night from Away, so HomeKit keeps whichever you chose last.",
+            "type": "integer",
+            "default": 3,
+            "oneOf": [
+              { "title": "3 - Sleep Mode (recommended)", "enum": [3] },
+              { "title": "2 - Away Mode", "enum": [2] }
+            ]
+          }
+        }
+      },
+      "rtspCheck": {
+        "title": "RTSP Check",
+        "description": "Checks regularly that RTSP is enabled on each camera (needed for live view and snapshots). EZVIZ firmware can turn RTSP off, e.g. after a power cut or an update.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "title": "Enable RTSP check",
+            "type": "boolean",
+            "default": false
+          },
+          "interval": {
+            "title": "Check interval (seconds)",
+            "description": "60 to 3600 seconds.",
+            "type": "integer",
+            "default": 300,
+            "minimum": 60,
+            "maximum": 3600
+          }
+        }
+      },
       "enableHksv": {
         "title": "Enable HomeKit Secure Video",
         "description": "Turns on HomeKit Secure Video recording for every camera. Requires a HomeKit Hub (Apple TV or HomePod) and an iCloud+ plan with storage. Runs a continuous background ffmpeg process per camera to maintain a short prebuffer, so only enable this if you actually use Secure Video.",

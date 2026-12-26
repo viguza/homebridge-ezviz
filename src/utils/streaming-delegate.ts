@@ -27,7 +27,8 @@ import pathToFfmpeg from 'ffmpeg-for-homebridge';
 import { DeviceData, AlarmSnapshot } from '../types/data.js';
 import { getRtspUrl } from './rtsp-url.js';
 import { redactCredentials } from './sanitize.js';
-import { decodeAlarmImage } from './alarm-image.js';
+import { decryptEzvizImage, isJpeg, ImageDecryptError } from './image-decrypt.js';
+import type { CameraConfig } from '../types/config.js';
 import { HksvPrebuffer } from './hksv-prebuffer.js';
 
 // An alarm snapshot is only worth serving in place of a live grab while it's still
@@ -166,13 +167,23 @@ export class StreamingDelegate implements CameraStreamingDelegate {
         responseType: 'arraybuffer',
         timeout: ALARM_SNAPSHOT_FETCH_TIMEOUT_MS,
       });
-      const image = decodeAlarmImage(Buffer.from(response.data), this.deviceData.HBConfig?.code ?? '');
-      if (!image) {
-        this.log.debug(`Alarm snapshot for ${this.deviceData.Name} couldn't be decrypted, falling back to live grab`);
+      // With "Video & Picture Encryption" on, alarm pictures are encrypted: serving them as-is
+      // gives HomeKit an unreadable image. Decrypt with the camera's verification code, and only
+      // ever serve a real JPEG; anything else falls back to a live RTSP grab.
+      const code = (this.deviceData.HBConfig as CameraConfig | undefined)?.code ?? '';
+      const image = decryptEzvizImage(Buffer.from(response.data), code);
+      if (!isJpeg(image)) {
+        this.log.debug(`Alarm snapshot for ${this.deviceData.Name} is not a JPEG, falling back to live grab`);
+        return null;
       }
       return image;
     } catch (error) {
-      this.log.debug(`Alarm snapshot fetch failed for ${this.deviceData.Name}, falling back to live grab:`, error);
+      if (error instanceof ImageDecryptError) {
+        this.log.warn(`Cannot decrypt alarm picture for ${this.deviceData.Name} (${error.message}). ` +
+          'Check the camera verification code in the plugin settings. Falling back to live grab.');
+      } else {
+        this.log.debug(`Alarm snapshot fetch failed for ${this.deviceData.Name}, falling back to live grab:`, error);
+      }
       return null;
     }
   }

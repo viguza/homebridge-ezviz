@@ -7,12 +7,18 @@
 export type FakeCharacteristic = {
   onSetHandler?: (value: unknown) => unknown;
   onGetHandler?: () => unknown;
+  props?: Record<string, unknown>;
+  setProps(props: Record<string, unknown>): FakeCharacteristic;
   onSet(handler: (value: unknown) => unknown): FakeCharacteristic;
   onGet(handler: () => unknown): FakeCharacteristic;
 };
 
 export function makeFakeCharacteristic(): FakeCharacteristic {
   const characteristic: FakeCharacteristic = {
+    setProps(props) {
+      characteristic.props = { ...characteristic.props, ...props };
+      return characteristic;
+    },
     onSet(handler) {
       characteristic.onSetHandler = handler;
       return characteristic;
@@ -103,6 +109,7 @@ export function makeFakePlatform() {
       SecuritySystemCurrentState: 'SecuritySystemCurrentState',
     },
     api: {
+      updatePlatformAccessories: jest.fn(),
       hap: {
         HapStatusError: FakeHapStatusError,
         HAPStatus: { SERVICE_COMMUNICATION_FAILURE: -70402 },
