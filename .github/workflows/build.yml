@@ -9,18 +9,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
-    # Node 26 isn't in "engines" yet; it's tested early so problems show up before
-    # users upgrade, without failing the workflow.
-    continue-on-error: ${{ matrix.experimental }}
-
     strategy:
       fail-fast: false
       matrix:
-        node-version: [22.x, 24.x]
-        experimental: [false]
-        include:
-          - node-version: 26.x
-            experimental: true
+        node-version: [22.x, 24.x, 26.x]
 
     steps:
       - uses: actions/checkout@v4

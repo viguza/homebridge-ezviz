@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `securitySystem` settings for the Alarm Mode accessory: hide or rename it, choose which modes HomeKit offers, delay arming Away, and more ([#63](https://github.com/viguza/homebridge-ezviz/issues/63), thanks @mathevin)
 - `rtspCheck` setting (off by default) that regularly checks whether RTSP is still on, since some cameras turn it off after a power cut. It logs a warning with the steps to turn it back on ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
 - `motionPollInterval` can now also be set on a single camera, so a doorbell that triggers automations can be checked every 5 seconds without polling every camera that often ([#62](https://github.com/viguza/homebridge-ezviz/issues/62))
+- Node.js 26 is supported
 
 ### Changed
 - Live view and snapshots appear almost instantly on regular IP cameras. The plugin now keeps one stream open to each of them and starts from the latest full picture, instead of connecting and waiting for the camera to send the next one. HomeKit Secure Video recordings share that same stream. This uses constant local network traffic and one lightweight background ffmpeg process per camera. Battery cameras, doorbells and peepholes are left out so their batteries aren't drained
