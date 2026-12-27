@@ -12,6 +12,7 @@ jest.mock('child_process', () => ({
 
 import { spawn } from 'child_process';
 import { HksvPrebuffer } from '../../src/utils/hksv-prebuffer';
+import { Mp4Box } from '../../src/utils/mp4-parser';
 import { box, ftyp, moof, moov, NON_SYNC, SYNC } from '../test-utils/fake-mp4';
 
 describe('HksvPrebuffer', () => {
@@ -39,6 +40,36 @@ describe('HksvPrebuffer', () => {
       jest.advanceTimersByTime(10_000);
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+    } finally {
+      prebuffer.stop();
+    }
+  });
+
+  test('reopens a connection that had been working for a while right away', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
+    const prebuffer = new HksvPrebuffer('rtsp://user:pass@camera/', 'Garage', log);
+    const internals = prebuffer as unknown as { addFragment: (moof: Mp4Box, mdat: Mp4Box) => void };
+    const box = { type: 'moof', header: Buffer.alloc(8), data: Buffer.alloc(0) } as Mp4Box;
+    const spawnMock = spawn as unknown as jest.Mock;
+    spawnMock.mockClear();
+    const dropAfter = async (ms: number) => {
+      internals.addFragment(box, box);
+      jest.advanceTimersByTime(ms);
+      internals.addFragment(box, box);
+      spawnMock.mock.results[spawnMock.mock.results.length - 1].value.emit('exit', 0, null);
+      jest.advanceTimersByTime(1_000);
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+
+    try {
+      await prebuffer.start();
+      await dropAfter(60_000);
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+      // The new connection starts from zero: dropping right away waits as usual.
+      await dropAfter(5_000);
       expect(spawnMock).toHaveBeenCalledTimes(2);
     } finally {
       prebuffer.stop();

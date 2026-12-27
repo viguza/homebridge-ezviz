@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `securitySystem` settings for the Alarm Mode accessory: hide or rename it, choose which modes HomeKit offers, delay arming Away, and more ([#63](https://github.com/viguza/homebridge-ezviz/issues/63), thanks @mathevin)
 - `rtspCheck` setting (off by default) that regularly checks whether RTSP is still on, since some cameras turn it off after a power cut. It logs a warning with the steps to turn it back on ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
 - `motionPollInterval` can now also be set on a single camera, so a doorbell that triggers automations can be checked every 5 seconds without polling every camera that often ([#62](https://github.com/viguza/homebridge-ezviz/issues/62))
+- Node.js 26 is supported
 
 ### Changed
 - Live view and snapshots appear almost instantly on regular IP cameras. The plugin now keeps one stream open to each of them and starts from the latest full picture, instead of connecting and waiting for the camera to send the next one. HomeKit Secure Video recordings share that same stream. This uses constant local network traffic and one lightweight background ffmpeg process per camera. Battery cameras, doorbells and peepholes are left out so their batteries aren't drained
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Alarm pictures were passed to HomeKit still encrypted when the camera has "Video & Picture Encryption" on, which this plugin asks for. They're now decrypted with the camera's verification code ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
 - Failed requests to EZVIZ wrote the account's session, email and password hash to the Homebridge log
 - The Alarm Mode tile could stay on "Disarming..." when EZVIZ was slow to answer ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
+- When a camera drops a connection that had been working, the plugin reconnects after a second instead of 10, so motion right after a drop is less likely to be missed
 - Cameras that report a random clock for their audio no longer interrupt recordings or the stream the plugin keeps open. Video and audio are now timed by when they arrive
 - HomeKit Secure Video recordings came out empty when motion happened before the prebuffer was ready, such as right after a restart or a camera reconnecting
 - HomeKit Secure Video recordings had no sound even with audio recording turned on. The plugin also looked for that setting in the wrong place, which logged a `Characteristic not in required or optional characteristic section` warning

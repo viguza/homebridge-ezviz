@@ -17,6 +17,10 @@ const SPLICE_SERVER_TIMEOUT_MS = 60_000;
 // logins with a wrong verification code can make a camera lock this host out.
 const RESTART_DELAY_MS = 10_000;
 const MAX_RESTART_DELAY_MS = 5 * 60_000;
+// Cameras drop a working connection now and then. One that had been fine for a while is
+// worth reopening right away, since any motion before that is missed.
+const HEALTHY_AFTER_MS = 60_000;
+const QUICK_RESTART_DELAY_MS = 1_000;
 // A camera that stops sending keyframes would otherwise grow the current group forever.
 const MAX_BUFFERED_BYTES = 64 * 1024 * 1024;
 // Frames arrive many times a second, so a longer gap means the camera has stalled.
@@ -83,6 +87,7 @@ export class HksvPrebuffer {
   private starting: Promise<void> | null = null;
   private wanted = false;
   private restartDelayMs = RESTART_DELAY_MS;
+  private firstFragmentAt = 0;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -200,6 +205,7 @@ export class HksvPrebuffer {
     this.groups = [];
     this.bufferedBytes = 0;
     this.lastFragmentAt = 0;
+    this.firstFragmentAt = 0;
     this.lastKeyframeAt = 0;
     this.keyframeInterval = null;
     this.ftyp = null;
@@ -327,13 +333,16 @@ export class HksvPrebuffer {
       // instance's init segment so a restarted process's ftyp/moov aren't mistaken for
       // media boxes, and bring it back so later recordings still get pre-roll.
       this.process = null;
+      const wasHealthy = this.lastFragmentAt - this.firstFragmentAt >= HEALTHY_AFTER_MS;
       this.resetStream();
       if (this.wanted && !this.restartTimer) {
         this.restartTimer = setTimeout(() => {
           this.restartTimer = null;
           this.restart();
-        }, this.restartDelayMs);
-        this.restartDelayMs = Math.min(this.restartDelayMs * 2, MAX_RESTART_DELAY_MS);
+        }, wasHealthy ? QUICK_RESTART_DELAY_MS : this.restartDelayMs);
+        if (!wasHealthy) {
+          this.restartDelayMs = Math.min(this.restartDelayMs * 2, MAX_RESTART_DELAY_MS);
+        }
       }
     });
     cp.on('error', (error) => {
@@ -366,6 +375,7 @@ export class HksvPrebuffer {
     const info = readFragmentInfo(moof);
     const fragment = Buffer.concat([moof.header, moof.data, mdat.header, mdat.data]);
     this.lastFragmentAt = now;
+    this.firstFragmentAt ||= now;
     this.restartDelayMs = RESTART_DELAY_MS;
 
     // Video is mapped first, so it's always track 1.
