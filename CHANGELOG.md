@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-27
+
 ### Fixed
 - HomeKit Secure Video recordings and motion notifications could stop after restarting Homebridge. On every other restart the plugin removed the camera service where HomeKit keeps its recording and notification settings, and added it back as a new one the next time
 - Live view failed on cameras without a microphone when their audio switch was on
