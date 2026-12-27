@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Alarm pictures were passed to HomeKit still encrypted when the camera has "Video & Picture Encryption" on, which this plugin asks for. They're now decrypted with the camera's verification code ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
 - Failed requests to EZVIZ wrote the account's session, email and password hash to the Homebridge log
 - The Alarm Mode tile could stay on "Disarming..." when EZVIZ was slow to answer ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
+- When a camera drops a connection that had been working, the plugin reconnects after a second instead of 10, so motion right after a drop is less likely to be missed
 - Cameras that report a random clock for their audio no longer interrupt recordings or the stream the plugin keeps open. Video and audio are now timed by when they arrive
 - HomeKit Secure Video recordings came out empty when motion happened before the prebuffer was ready, such as right after a restart or a camera reconnecting
 - HomeKit Secure Video recordings had no sound even with audio recording turned on. The plugin also looked for that setting in the wrong place, which logged a `Characteristic not in required or optional characteristic section` warning
