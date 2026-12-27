@@ -15,6 +15,14 @@ describe('readFragmentInfo', () => {
     expect(readFragmentInfo(withTrun(0x000701, 1, 0, 512, 100, SYNC))?.keyframe).toBe(true);
   });
 
+  test('reads the video when a fragment also carries audio', () => {
+    const traf = (trackId: number, flags: number) => box('traf',
+      box('tfhd', u32(0x020020, trackId, flags)), box('trun', u32(0, 1)));
+    expect(readFragmentInfo(toBox(box('moof', traf(1, SYNC), traf(2, SYNC))))).toEqual({ trackId: 1, keyframe: true });
+    expect(readFragmentInfo(toBox(box('moof', traf(1, NON_SYNC), traf(2, SYNC)))))
+      .toEqual({ trackId: 1, keyframe: false });
+  });
+
   test('returns null for anything malformed', () => {
     expect(readFragmentInfo(toBox(box('moof')))).toBeNull();
     expect(readFragmentInfo(toBox(box('moof', u32(3, 0))))).toBeNull();

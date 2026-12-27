@@ -37,7 +37,9 @@ function buildRecordingArgs(input: string[], configuration: CameraRecordingConfi
   const [width, height, fps] = resolution;
   // HKSV fragments must start with a keyframe and run for mediaContainerConfiguration's
   // fragmentLength; the selected iFrameInterval is HomeKit's negotiated keyframe cadence
-  // for that, so force real keyframes at that rate rather than relying on -g alone.
+  // for that, so force real keyframes at that rate. They have to be the only ones: every
+  // keyframe starts a new fragment, and -g counts frames while the forced ones follow
+  // time, so equal intervals drift apart and leave fragments of a few frames in between.
   const iFrameIntervalSeconds = Math.max(1, Math.round(parameters.iFrameInterval / 1000));
 
   const args = [
@@ -56,7 +58,8 @@ function buildRecordingArgs(input: string[], configuration: CameraRecordingConfi
     '-b:v', `${parameters.bitRate}k`,
     '-bufsize', `${parameters.bitRate * 2}k`,
     '-maxrate', `${parameters.bitRate}k`,
-    '-g', `${fps * iFrameIntervalSeconds}`,
+    '-g', `${fps * iFrameIntervalSeconds * 10}`,
+    '-sc_threshold', '0',
     '-force_key_frames', `expr:gte(t,n_forced*${iFrameIntervalSeconds})`,
     '-r', `${fps}`,
   ];

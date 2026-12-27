@@ -178,6 +178,22 @@ describe('HksvRecordingDelegate', () => {
     gen.return(undefined);
   });
 
+  test('only the forced keyframes can start a fragment, so none is shorter than HomeKit expects', () => {
+    const delegate = new HksvRecordingDelegate('rtsp://camera/', 'Garage', createLogger(), () => false);
+    delegate.updateRecordingConfiguration(testConfiguration);
+    const gen = startStream(delegate, 1);
+
+    const args = (spawn as unknown as jest.Mock).mock.calls[0][1] as string[];
+    expect(args[args.indexOf('-force_key_frames') + 1]).toBe('expr:gte(t,n_forced*4)');
+    // The encoder's own keyframes: far beyond the 120 frames (4s at 30fps) between forced ones.
+    expect(Number(args[args.indexOf('-g') + 1])).toBeGreaterThan(120 * 2);
+    expect(args[args.indexOf('-sc_threshold') + 1]).toBe('0');
+
+    delegate.closeRecordingStream(1, undefined);
+    spawnedProcesses[0].simulateExit();
+    gen.return(undefined);
+  });
+
   test('records from the camera, with audio, while the prebuffer has nothing to offer yet', async () => {
     const prebuffer = { start: jest.fn(async () => undefined), stop: jest.fn(), getInput: jest.fn(async () => null) };
     const delegate = new HksvRecordingDelegate(

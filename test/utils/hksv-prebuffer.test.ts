@@ -150,6 +150,12 @@ describe('HksvPrebuffer', () => {
       jest.restoreAllMocks();
     });
 
+    test('writes one frame per fragment without the option that loses audio', () => {
+      const args = (spawn as unknown as jest.Mock).mock.calls[0][1] as string[];
+      expect(args[args.indexOf('-frag_duration') + 1]).toBe('1');
+      expect(args.join(' ')).not.toContain('frag_every_frame');
+    });
+
     test('waits for the first keyframe of a connection being made instead of asking for another', async () => {
       const pending = prebuffer.getInput(4000);
       await send(100_000, ftyp, moov, frame('<p0>'));
