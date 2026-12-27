@@ -62,7 +62,7 @@ const boxBytes = (box: Mp4Box) => Buffer.concat([box.header, box.data]);
  * then wait for the camera's next keyframe, which can be several seconds away. Here the
  * latest keyframe is already in memory, so all three can start from it immediately.
  *
- * ffmpeg writes one fragment per frame. Fragmenting on keyframes instead would only
+ * ffmpeg writes one fragment per video frame, sometimes with audio alongside. Fragmenting on keyframes instead would only
  * deliver a frame once the *next* keyframe arrived, leaving the buffer always one full
  * keyframe interval behind.
  *
@@ -281,7 +281,10 @@ export class HksvPrebuffer {
       // Don't hold video back waiting for audio that has stalled.
       '-max_interleave_delta', '500000',
       '-f', 'mp4',
-      '-movflags', 'frag_every_frame+empty_moov+default_base_moof',
+      // One frame per fragment. Not frag_every_frame: when two audio packets arrive
+      // together, ffmpeg gives them the same timestamp and one of them is lost.
+      '-frag_duration', '1',
+      '-movflags', 'empty_moov+default_base_moof',
       `tcp://127.0.0.1:${port}`,
     ];
 

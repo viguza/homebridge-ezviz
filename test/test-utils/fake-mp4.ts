@@ -21,7 +21,7 @@ export function toBox(raw: Buffer): Mp4Box {
 export const SYNC = 0x2000000;
 export const NON_SYNC = 0x1010000;
 
-/** A one-sample moof with its flags in tfhd, as ffmpeg's frag_every_frame writes it. */
+/** A one-sample moof with its flags in tfhd, as ffmpeg writes it. */
 export function moof(trackId: number, sampleFlags: number): Buffer {
   return box('moof',
     box('mfhd', u32(0, 1)),

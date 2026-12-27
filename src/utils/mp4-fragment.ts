@@ -35,7 +35,8 @@ function findBox(data: Buffer, type: string): Buffer | null {
 }
 
 /**
- * Reads which track a single-track moof belongs to and whether it starts on a keyframe.
+ * Reads which track a moof's first fragment belongs to and whether it starts on a keyframe.
+ * In a moof with both, ffmpeg writes the video (mapped first) before the audio.
  * Returns null if the box doesn't have the expected structure.
  */
 export function readFragmentInfo(moof: Mp4Box): FragmentInfo | null {
