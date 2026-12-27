@@ -97,7 +97,7 @@ export class HksvPrebuffer {
     private readonly getUrl: () => string | null,
     private readonly cameraName: string,
     private readonly log: Logging,
-    readonly alwaysOn = false,
+    public alwaysOn = false,
   ) {
     // Several recordings and live views can follow the same camera at once.
     this.events.setMaxListeners(0);
@@ -202,6 +202,12 @@ export class HksvPrebuffer {
     this.process?.kill('SIGKILL');
     this.process = null;
     this.resetStream();
+  }
+
+  /** Stops for good, also a permanent connection: the camera is gone. */
+  close(): void {
+    this.alwaysOn = false;
+    this.stop();
   }
 
   private resetStream(): void {

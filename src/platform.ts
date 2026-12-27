@@ -72,6 +72,7 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
     try {
       const ezvizAPI = new EZVIZAPI(this.config, this.log);
       this.ezvizAPI = ezvizAPI;
+      this.restoreCameras(ezvizAPI);
       const credentials = await this.authenticateWithRetry(ezvizAPI);
       
       if (credentials) {
@@ -181,6 +182,32 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
   }
 
   /**
+   * Sets up the cached cameras from what is already known about them. Homebridge publishes
+   * cached accessories right after didFinishLaunching, so this has to run before anything
+   * is awaited: a home hub reconnects at once, and until the camera is set up its request
+   * to open the recording channel is answered but goes nowhere.
+   */
+  private restoreCameras(ezvizAPI: EZVIZAPI): void {
+    for (const accessory of this.accessories.values()) {
+      const device: DeviceData | undefined = accessory.context?.device;
+      if (!device?.DeviceInfo || !CAMERA_DEVICE_TYPES.has(device.Type as DeviceTypes)) {
+        continue;
+      }
+      const serial = device.DeviceInfo.deviceSerial;
+      const config = this.config.cameras?.find((camera) => camera.serial === serial);
+      const wasDual = device.Serial !== serial;
+      if (!config || this.cameraConfigErrors(config) || wasDual !== Boolean(config.dualCamera)) {
+        continue; // discovery decides what to do with it
+      }
+      device.HBConfig = config;
+      const camera = this.createAccessory(ezvizAPI, accessory, device.Type);
+      if (camera instanceof IPCamera) {
+        this.cameras.set(device.Serial, camera);
+      }
+    }
+  }
+
+  /**
    * Discovers and manages EZVIZ devices
    * @param ezvizAPI - The EZVIZ API instance
    */
@@ -195,10 +222,22 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
       const devices = this.extractDevicesData(devicesResponse);
       this.log.info(`Found ${devices.length} devices`);
       
-      for (const device of devices) {
+      const cameraDevices: DeviceData[] = [];
+      for (const found of devices) {
+        let device = found;
         const existingAccessory = this.accessories.get(device.UUID);
+        const restored = this.cameras.get(device.Serial);
         let created: SmartPlug | IPCamera | undefined;
-        if (existingAccessory) {
+        if (existingAccessory && restored) {
+          // Already running: update the object it shares instead of setting it up again.
+          device = existingAccessory.context.device;
+          const before = getCameraLocalIp(device);
+          Object.assign(device, found);
+          if (getCameraLocalIp(device) !== before) {
+            restored.onAddressChanged();
+          }
+          created = restored;
+        } else if (existingAccessory) {
           this.log.debug(`Restoring existing ${device.Type} from cache: ${existingAccessory.displayName}`);
           existingAccessory.context.device = device;
           created = this.createAccessory(ezvizAPI, existingAccessory, device.Type);
@@ -214,12 +253,14 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
 
         if (CAMERA_DEVICE_TYPES.has(device.Type as DeviceTypes) && created instanceof IPCamera) {
           this.cameras.set(device.Serial, created);
+          cameraDevices.push(device);
+          created.startPolling();
           this.createCameraMotionSensor(ezvizAPI, device, created);
         }
       }
 
       // RTSP check (general setting): one check per camera at each interval.
-      this.cameraDevices = devices.filter((d) => CAMERA_DEVICE_TYPES.has(d.Type as DeviceTypes));
+      this.cameraDevices = cameraDevices;
       if (this.cameraDevices.length && !this.deviceRefreshTimer) {
         this.deviceRefreshTimer = setInterval(() => this.refreshCameraDetails(ezvizAPI), DEVICE_REFRESH_INTERVAL_MS);
         this.deviceRefreshTimer.unref();
@@ -261,6 +302,7 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
       for (const [uuid, accessory] of this.accessories) {
         if (!this.discoveredCacheUUIDs.includes(uuid)) {
           this.log.info('Removing existing accessory from cache:', accessory.displayName);
+          this.cameras.get(accessory.context?.device?.Serial)?.stop();
           this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
         }
       }
