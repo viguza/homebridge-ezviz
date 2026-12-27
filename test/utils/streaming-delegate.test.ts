@@ -51,7 +51,7 @@ async function streamCommand(log: Logging): Promise<string[]> {
 }
 
 function videoArgs(command: string[]): string[] {
-  return command.slice(command.indexOf('0:0') + 1, command.indexOf('-an'));
+  return command.slice(command.indexOf('0:v:0') + 1, command.indexOf('-an'));
 }
 
 describe('StreamingDelegate live view codec', () => {
@@ -225,5 +225,42 @@ describe('StreamingDelegate snapshots', () => {
     const delegate = new StreamingDelegate(hap, device, createLog());
 
     await expect(request(delegate)).rejects.toThrow('rtsp://***:***@1.2.3.4/: timed out');
+  });
+});
+
+describe('StreamingDelegate with what the camera reports now', () => {
+  const log = () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }) as unknown as Logging;
+  const start = async (extra: Partial<DeviceData>, buffer: Record<string, unknown>) => {
+    (run as jest.Mock).mockImplementation(async (_path: string, args: string[]) =>
+      ({ stdout: args.includes('-codecs') ? Buffer.from('libfdk_aac') : Buffer.from('black'), stderr: '' }));
+    const streamBuffer = { alwaysOn: true, isReady: () => false, ...buffer };
+    const delegate = new StreamingDelegate(hap, { ...device, ...extra }, log(), undefined, streamBuffer as unknown as HksvPrebuffer);
+    await delegate.prepareStream(prepareRequest, () => undefined);
+    return { delegate, streamBuffer };
+  };
+  const command = (delegate: StreamingDelegate) => (delegate as unknown as Internals).getCommand(videoInfo, audioInfo, 'session');
+  const sound = [{ type: 22, enable: true }] as unknown as DeviceData['Switches'];
+
+  test('asks for sound only when the camera sends it', async () => {
+    const silent = await start({ Switches: sound }, { videoCodec: 'h264', hasAudio: false });
+    expect(command(silent.delegate)).not.toContain('0:a:0');
+    const loud = await start({ Switches: sound }, { videoCodec: 'h264', hasAudio: true });
+    expect(command(loud.delegate)).toContain('0:a:0');
+  });
+
+  test('follows a change of video encoding made in the EZVIZ app', async () => {
+    const { delegate, streamBuffer } = await start({}, { videoCodec: 'hevc', hasAudio: false });
+    expect(command(delegate)).toContain('libx264');
+    (streamBuffer as Record<string, unknown>).videoCodec = 'h264';
+    await delegate.prepareStream(prepareRequest, () => undefined);
+    expect(command(delegate)).not.toContain('libx264');
+  });
+
+  test('shows a black picture for a camera that is asleep', async () => {
+    const { delegate } = await start({ Switches: [{ type: 21, enable: true }] as unknown as DeviceData['Switches'] }, { videoCodec: 'h264' });
+    const image = await new Promise((resolve, reject) => delegate.handleSnapshotRequest(
+      { width: 640, height: 360 } as SnapshotRequest, (error, buffer) => error ? reject(error) : resolve(buffer)));
+    expect(image).toEqual(Buffer.from('black'));
+    expect(command(delegate)).toContain('color=black:size=1920x1080:rate=5');
   });
 });

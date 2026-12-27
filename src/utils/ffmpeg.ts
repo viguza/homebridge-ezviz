@@ -103,12 +103,25 @@ export function parseVideoCodec(ffmpegOutput: string): string | null {
 
 const PROBE_TIMEOUT_MS = 8_000;
 
+/** ffmpeg input args for black video, in real time. */
+export function blackInput(width: number, height: number, fps: number): string[] {
+  return ['-re', '-f', 'lavfi', '-i', `color=black:size=${width}x${height}:rate=${fps}`];
+}
+
+/** A black JPEG, shown for a camera that is asleep. */
+export async function blackPicture(width: number, height: number, customFfmpeg?: string): Promise<Buffer> {
+  const command = [...blackInput(width, height, 1), '-frames:v', '1', '-f', 'mjpeg', '-'];
+  const videoProcessor = customFfmpeg || pathToFfmpeg as unknown as string || 'ffmpeg';
+  return (await run(videoProcessor, command, { timeout: SNAPSHOT_TIMEOUT_MS })).stdout;
+}
+
 /**
  * Opens the RTSP stream just long enough for ffmpeg to report its input, and returns the
- * video codec (null if the camera couldn't be reached or reported no video). With no
+ * video codec (null if the camera couldn't be reached or reported no video) and whether
+ * there is sound. With no
  * output given ffmpeg exits non-zero after printing the input summary, which is expected.
  */
-export async function probeVideoCodec(url: string, customFfmpeg?: string): Promise<string | null> {
+export async function probeStream(url: string, customFfmpeg?: string): Promise<{ videoCodec: string | null; hasAudio: boolean }> {
   const command = [
     '-hide_banner',
     '-rtsp_transport', 'tcp',
@@ -121,7 +134,7 @@ export async function probeVideoCodec(url: string, customFfmpeg?: string): Promi
   ];
   const videoProcessor = customFfmpeg || pathToFfmpeg as unknown as string || 'ffmpeg';
   const result = await run(videoProcessor, command, { allowFailure: true, timeout: PROBE_TIMEOUT_MS });
-  return parseVideoCodec(result.stderr);
+  return { videoCodec: parseVideoCodec(result.stderr), hasAudio: /Stream #\d+:\d+\S*: Audio: /.test(result.stderr) };
 }
 
 export class FfmpegProcess {
@@ -182,7 +195,9 @@ export class FfmpegProcess {
           log.debug(lastOutput);
         }
 
-        if (!started && (output.includes('frame=') || output.includes('fps=') || output.includes('size='))) {
+        // "Output #0" is printed once the outputs are open and video is about to flow. Not
+        // just any "size=": errors quote the output URL, which has pkt_size= in it.
+        if (!started && /(^|\s)(Output #|(frame|fps|size)=)/.test(output)) {
           started = true;
           if (callback && !startedCallback) {
             startedCallback = true;

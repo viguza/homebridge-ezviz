@@ -17,10 +17,12 @@ import { isRetryableError } from './api/ezviz-requests.js';
 import { EZVIZConfig, CameraConfig } from './types/config.js';
 import { Credentials } from './types/login.js';
 import { DeviceTypes, CAMERA_DEVICE_TYPES } from './utils/enums.js';
+import { getCameraLocalIp } from './utils/rtsp-url.js';
 import { ListDevicesResponse } from './types/devices.js';
 import { DeviceData, AlarmSnapshot } from './types/data.js';
 
 const MQTT_SELF_HEAL_INTERVAL_MS = 10 * 60_000;
+const DEVICE_REFRESH_INTERVAL_MS = 60_000;
 
 /**
  * EZVIZ Platform for Homebridge
@@ -39,7 +41,9 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
   private pollIntervalSeconds: number | undefined;
   private ezvizAPI: EZVIZAPI | null = null;
   private rtspMonitor: RtspMonitor | null = null;
+  private deviceRefreshTimer: ReturnType<typeof setInterval> | null = null;
   private cameraDevices: DeviceData[] = [];
+  private readonly cameras: Map<string, IPCamera> = new Map();
   // Latest alarm snapshot URL per device serial, used as a fast path for HomeKit
   // snapshot requests shortly after a motion event instead of a live RTSP grab.
   private readonly alarmSnapshots: Map<string, AlarmSnapshot> = new Map();
@@ -182,7 +186,7 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
    */
   async discoverDevices(ezvizAPI: EZVIZAPI) {
     try {
-      const devicesResponse = await ezvizAPI.listDevices();
+      const devicesResponse = await this.listDevicesWithRetry(ezvizAPI);
       if (!devicesResponse) {
         this.log.error('No devices found or failed to retrieve device list');
         return;
@@ -209,12 +213,17 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
         this.discoveredCacheUUIDs.push(device.UUID);
 
         if (CAMERA_DEVICE_TYPES.has(device.Type as DeviceTypes) && created instanceof IPCamera) {
+          this.cameras.set(device.Serial, created);
           this.createCameraMotionSensor(ezvizAPI, device, created);
         }
       }
 
       // RTSP check (general setting): one check per camera at each interval.
       this.cameraDevices = devices.filter((d) => CAMERA_DEVICE_TYPES.has(d.Type as DeviceTypes));
+      if (this.cameraDevices.length && !this.deviceRefreshTimer) {
+        this.deviceRefreshTimer = setInterval(() => this.refreshCameraDetails(ezvizAPI), DEVICE_REFRESH_INTERVAL_MS);
+        this.deviceRefreshTimer.unref();
+      }
       if (this.config.rtspCheck?.enabled && !this.rtspMonitor) {
         this.rtspMonitor = new RtspMonitor(this.log, this.config.rtspCheck, () => this.cameraDevices);
         this.rtspMonitor.start();
@@ -241,6 +250,13 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
         this.discoveredCacheUUIDs.push(alarmUuid);
       }
 
+      // Removing an accessory loses its room and automations in HomeKit, so don't do it
+      // on the word of an empty answer.
+      if (!devicesResponse.deviceInfos.length && this.accessories.size) {
+        this.log.warn('EZVIZ reported no devices at all, keeping the existing accessories');
+        return;
+      }
+
       // Remove accessories that are no longer available
       for (const [uuid, accessory] of this.accessories) {
         if (!this.discoveredCacheUUIDs.includes(uuid)) {
@@ -250,6 +266,46 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
       }
     } catch (error) {
       this.log.error('Error discovering devices:', error);
+    }
+  }
+
+  /**
+   * The account's devices, retrying for as long as it takes. Nothing else would try again,
+   * leaving every accessory unresponsive until Homebridge is restarted.
+   */
+  private async listDevicesWithRetry(ezvizAPI: EZVIZAPI): Promise<ListDevicesResponse | undefined> {
+    for (let delayMs = 15_000; ; delayMs = Math.min(delayMs * 2, 5 * 60_000)) {
+      try {
+        return await ezvizAPI.listDevices();
+      } catch (error) {
+        this.log.warn(`Could not get the device list, retrying in ${Math.round(delayMs / 1000)}s:`, (error as Error).message);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+  }
+
+  /**
+   * Keeps what can change about a camera up to date: its address (a router may hand out
+   * another one after a power cut) and its switches. The accessories share these objects.
+   */
+  private async refreshCameraDetails(ezvizAPI: EZVIZAPI): Promise<void> {
+    let response: ListDevicesResponse | undefined;
+    try {
+      response = await ezvizAPI.listDevices();
+    } catch {
+      return; // already logged; the next refresh tries again
+    }
+    for (const device of this.cameraDevices) {
+      const serial = device.DeviceInfo.deviceSerial;
+      const before = getCameraLocalIp(device);
+      device.Connection = response?.CONNECTION?.[serial] ?? device.Connection;
+      device.Wifi = response?.WIFI?.[serial] ?? device.Wifi;
+      device.Switches = response?.SWITCH?.[serial] ?? device.Switches;
+      const address = getCameraLocalIp(device);
+      if (address && address !== before) {
+        this.log.info(`${device.Name} is now at ${address}${before ? ` (was ${before})` : ''}`);
+        this.cameras.get(device.Serial)?.onAddressChanged();
+      }
     }
   }
 

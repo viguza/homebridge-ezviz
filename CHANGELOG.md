@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-27
+
+### Fixed
+- HomeKit Secure Video recordings and motion notifications could stop after restarting Homebridge. On every other restart the plugin removed the camera service where HomeKit keeps its recording and notification settings, and added it back as a new one the next time
+- Live view failed on cameras without a microphone when their audio switch was on
+- Snapshots failed while a camera was in sleep mode
+- Live view kept failing after a camera's video format was changed in the EZVIZ app, until Homebridge was restarted
+- A recording could hang when the camera stopped responding, or end without telling HomeKit
+- A stalled recording could keep using more memory
+- Cameras that were off when Homebridge started, or whose IP address changed, are now picked up without a restart
+- If EZVIZ can't list the devices at startup, the plugin tries again instead of leaving everything unresponsive. An empty list no longer removes every accessory
+
 ## [2.4.0] - 2026-12-27
 
 ### Added

@@ -4,7 +4,7 @@ jest.mock('child_process', () => ({ ...jest.requireActual('child_process'), spaw
 import { EventEmitter } from 'events';
 import { spawn } from 'child_process';
 import { Logging } from 'homebridge';
-import { checkFfmpegAvailability, FfmpegProcess, getSnapshot, parseVideoCodec, probeVideoCodec } from '../../src/utils/ffmpeg';
+import { checkFfmpegAvailability, FfmpegProcess, getSnapshot, parseVideoCodec, probeStream } from '../../src/utils/ffmpeg';
 import { run } from '../../src/utils/run';
 import { StreamingDelegate } from '../../src/utils/streaming-delegate';
 
@@ -96,7 +96,7 @@ describe('parseVideoCodec', () => {
   });
 });
 
-describe('probeVideoCodec', () => {
+describe('probeStream', () => {
   beforeEach(() => {
     (run as jest.Mock).mockReset();
   });
@@ -104,10 +104,15 @@ describe('probeVideoCodec', () => {
   test('opens the stream over TCP without failing on ffmpeg\'s no-output exit code', async () => {
     (run as jest.Mock).mockResolvedValue({ stderr: '  Stream #0:0: Video: hevc (Main)' });
 
-    await expect(probeVideoCodec('rtsp://example.test/', 'ffmpeg')).resolves.toBe('hevc');
+    await expect(probeStream('rtsp://example.test/', 'ffmpeg')).resolves.toEqual({ videoCodec: 'hevc', hasAudio: false });
 
     const [, command, options] = (run as jest.Mock).mock.calls[0];
     expect(command).toEqual(expect.arrayContaining(['-rtsp_transport', 'tcp', '-i', 'rtsp://example.test/']));
     expect(options).toEqual(expect.objectContaining({ allowFailure: true }));
+  });
+
+  test('notices when the camera has sound', async () => {
+    (run as jest.Mock).mockResolvedValue({ stderr: '  Stream #0:0: Video: h264 (Main)\n  Stream #0:1: Audio: aac (LC)' });
+    await expect(probeStream('rtsp://example.test/', 'ffmpeg')).resolves.toEqual({ videoCodec: 'h264', hasAudio: true });
   });
 });

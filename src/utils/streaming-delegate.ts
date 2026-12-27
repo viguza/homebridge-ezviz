@@ -19,13 +19,11 @@ import {
 import { RtpSplitter, reservePorts } from './rtp.js';
 import { httpRequest } from './http.js';
 import { SwitchTypes } from './enums.js';
-import { FfmpegProcess, isFfmpegInstalled, getSnapshot, decodeKeyframe, getCodecsOutput, probeVideoCodec } from './ffmpeg.js';
+import { FfmpegProcess, isFfmpegInstalled, getSnapshot, decodeKeyframe, getCodecsOutput, probeStream, blackPicture, blackInput } from './ffmpeg.js';
 import { h264LevelName, h264ProfileName } from './h264.js';
-import { readFile } from 'fs';
-import { join } from 'path';
 import pathToFfmpeg from 'ffmpeg-for-homebridge';
 import { DeviceData, AlarmSnapshot } from '../types/data.js';
-import { getRtspUrl } from './rtsp-url.js';
+import { getCameraLocalIp, getRtspUrl } from './rtsp-url.js';
 import { redactCredentials } from './sanitize.js';
 import { decryptEzvizImage, isJpeg, ImageDecryptError } from './image-decrypt.js';
 import type { CameraConfig } from '../types/config.js';
@@ -65,6 +63,7 @@ export class StreamingDelegate implements CameraStreamingDelegate {
   // HomeKit live view only plays H264. Cameras that already send it are remuxed as-is;
   // anything else (e.g. H265 on newer EZVIZ models) has to be transcoded.
   private videoCodec: string | null = null;
+  private probedAudio: boolean | null = null;
   private videoCodecProbe: Promise<string | null> | null = null;
   private warnedAboutTranscoding = false;
   private liveGrab: Promise<Buffer> | null = null;
@@ -119,17 +118,19 @@ export class StreamingDelegate implements CameraStreamingDelegate {
    * answer. A failed probe isn't cached, so the next live view tries again.
    */
   private detectVideoCodec(): Promise<string | null> {
-    this.videoCodec ??= this.streamBuffer?.videoCodec ?? null;
+    // The buffer always knows the current one: it can be changed in the EZVIZ app.
+    this.videoCodec = this.streamBuffer?.videoCodec ?? this.videoCodec;
     if (this.videoCodec) {
       return Promise.resolve(this.videoCodec);
     }
     if (!this.videoCodecProbe) {
-      this.videoCodecProbe = probeVideoCodec(getRtspUrl(this.deviceData), this.videoProcessor)
-        .catch(() => null)
-        .then((codec) => {
+      this.videoCodecProbe = probeStream(getRtspUrl(this.deviceData), this.videoProcessor)
+        .catch(() => ({ videoCodec: null, hasAudio: true }))
+        .then(({ videoCodec: codec, hasAudio }) => {
           this.videoCodecProbe = null;
           if (codec) {
             this.videoCodec = codec;
+            this.probedAudio = hasAudio;
             this.log.debug(`${this.deviceData.Name} streams ${codec} video`);
           }
           return codec;
@@ -138,16 +139,13 @@ export class StreamingDelegate implements CameraStreamingDelegate {
     return this.videoCodecProbe;
   }
 
-  private getOfflineImage(callback: SnapshotRequestCallback): void {
-    const log = this.log;
-    readFile(join(__dirname, '../images/offline.jpg'), (err, data) => {
-      if (err) {
-        log.error(err.message);
-        callback(err);
-      } else {
-        callback(undefined, data);
-      }
-    });
+  /** Whether the camera has sound. Assumed so when it couldn't be checked. */
+  private get hasAudio(): boolean {
+    return this.streamBuffer?.hasAudio ?? this.probedAudio ?? true;
+  }
+
+  private isAsleep(): boolean {
+    return Boolean(this.deviceData.Switches?.find((x) => x.type === SwitchTypes.Sleep)?.enable);
   }
 
   /**
@@ -191,6 +189,9 @@ export class StreamingDelegate implements CameraStreamingDelegate {
 
   /** Grabs a frame over RTSP, sharing one connection between simultaneous requests. */
   private grabLiveSnapshot(): Promise<Buffer> {
+    if (!getCameraLocalIp(this.deviceData)) {
+      return Promise.reject(new Error('EZVIZ reports no local IP address, the camera seems to be offline'));
+    }
     this.liveGrab ??= getSnapshot(getRtspUrl(this.deviceData))
       .then((image) => {
         this.streamBuffer?.retryNow();
@@ -255,13 +256,10 @@ export class StreamingDelegate implements CameraStreamingDelegate {
     const startedAt = Date.now();
     this.log.debug(`Snapshot requested for ${this.deviceData.Name} (${request.width}x${request.height})`);
 
-    const sleepSwitch = this.deviceData.Switches?.find((x) => x.type === SwitchTypes.Sleep);
-    if (sleepSwitch?.enable) {
-      this.getOfflineImage(callback);
-      return;
-    }
-
-    this.takeSnapshot(request).then(
+    const snapshot = this.isAsleep()
+      ? blackPicture(request.width, request.height).then((image) => ({ image, source: 'sleep mode' }))
+      : this.takeSnapshot(request);
+    snapshot.then(
       ({ image, source }) => {
         this.log.debug(`Snapshot for ${this.deviceData.Name} served from ${source} in ${Date.now() - startedAt}ms`);
         callback(undefined, image);
@@ -383,6 +381,8 @@ export class StreamingDelegate implements CameraStreamingDelegate {
 
     const input = bufferedInput ?? [
       '-rtsp_transport', 'tcp',
+      // Give up on a camera that accepts the connection but never answers.
+      '-timeout', '10000000',
       // ffmpeg's defaults (5s analyzeduration, multi-MB probesize) spend real time
       // analyzing the input before producing any output, which is unnecessary for an
       // RTSP source whose codec is already known from its SDP. Trimmed, not zeroed —
@@ -399,7 +399,7 @@ export class StreamingDelegate implements CameraStreamingDelegate {
       // once, so live view catches up instead of staying behind by that much.
       '-use_wallclock_as_timestamps', '1',
       ...input,
-      '-map', '0:0',
+      '-map', '0:v:0',
       ...videoCodecArgs,
       '-an',
       '-payload_type', videoPayloadType.toString(),
@@ -412,10 +412,10 @@ export class StreamingDelegate implements CameraStreamingDelegate {
 
     if (this.ffmpegSupportsLibfdk_acc) {
       const audioSwitch = this.deviceData.Switches?.find((x) => x.type === SwitchTypes.Audio);
-      if (audioSwitch?.enable) {
+      if (audioSwitch?.enable && this.hasAudio) {
         command = command.concat([
           '-map',
-          '0:1',
+          '0:a:0',
           '-c:a',
           'libfdk_aac',
           '-profile:a',
@@ -451,19 +451,17 @@ export class StreamingDelegate implements CameraStreamingDelegate {
       );
     }
 
-    const sleepSwitch = this.deviceData.Switches?.find((x) => x.type === SwitchTypes.Sleep);
-    if (sleepSwitch?.enable) {
+    if (this.isAsleep()) {
       command = [
-        '-loop',
-        '1',
-        '-i',
-        join(__dirname, '../images/offline.jpg'),
+        ...blackInput(videoInfo.width, videoInfo.height, 5),
         '-c:v',
         'libx264',
         '-preset',
         'ultrafast',
         '-tune',
-        'stillimage',
+        'zerolatency',
+        '-g',
+        '10',
         '-pix_fmt',
         'yuv420p',
         '-an',
@@ -561,7 +559,7 @@ export class StreamingDelegate implements CameraStreamingDelegate {
     sessionId: string,
     callback: StreamRequestCallback,
   ): Promise<void> {
-    const bufferedInput = await this.streamBuffer?.getInput(0) ?? null;
+    const bufferedInput = this.isAsleep() ? null : await this.streamBuffer?.getInput(0) ?? null;
     if (!this.pendingSessions[sessionId]) {
       // HomeKit stopped the stream while the input was being set up.
       callback(new Error('Stream was stopped before it started'));
