@@ -1,18 +1,19 @@
-import execa from 'execa';
+import { ChildProcess, spawn } from 'child_process';
 import { Logging, StreamRequestCallback } from 'homebridge';
 import { StreamingDelegate } from './streaming-delegate.js';
 import { Readable, Writable } from 'stream';
 import pathToFfmpeg from 'ffmpeg-for-homebridge';
+import { run } from './run.js';
 import { redactCredentials } from './sanitize.js';
 
 export async function getCodecsOutput(ffmpegPath: string): Promise<string> {
-  const output = await execa(ffmpegPath, ['-codecs']);
-  return output.stdout;
+  const output = await run(ffmpegPath, ['-codecs']);
+  return output.stdout.toString();
 }
 
 export async function isFfmpegInstalled(ffmpegPath: string): Promise<boolean> {
   try {
-    await execa(ffmpegPath, ['-codecs']);
+    await run(ffmpegPath, ['-codecs']);
     return true;
   } catch (_) {
     return false;
@@ -52,7 +53,7 @@ export async function getSnapshot(url: string, customFfmpeg?: string): Promise<B
     // TCP avoids the packet loss/corruption UDP RTSP suffers on WiFi cameras (see
     // streaming-delegate.ts's live-view command for the same fix). -timeout bounds the
     // RTSP socket I/O itself (5s, in microseconds) so a dead/unreachable camera fails
-    // with an ffmpeg error well before execa's own SNAPSHOT_TIMEOUT_MS hard-kills it.
+    // with an ffmpeg error well before SNAPSHOT_TIMEOUT_MS hard-kills it.
     '-rtsp_transport', 'tcp',
     '-timeout', '5000000',
     // Same trimmed analysis as live view. ffmpeg's defaults spend around two seconds
@@ -66,7 +67,7 @@ export async function getSnapshot(url: string, customFfmpeg?: string): Promise<B
     '-',
   ];
   const videoProcessor = customFfmpeg || pathToFfmpeg as unknown as string || 'ffmpeg';
-  const ff = await execa(videoProcessor, command, { env: process.env, encoding: null, timeout: SNAPSHOT_TIMEOUT_MS });
+  const ff = await run(videoProcessor, command, { timeout: SNAPSHOT_TIMEOUT_MS });
   return ff.stdout;
 }
 
@@ -84,9 +85,7 @@ export async function decodeKeyframe(keyframe: Buffer, width: number, height: nu
     '-',
   ];
   const videoProcessor = customFfmpeg || pathToFfmpeg as unknown as string || 'ffmpeg';
-  const ff = await execa(videoProcessor, command, {
-    env: process.env, encoding: null, input: keyframe, timeout: SNAPSHOT_TIMEOUT_MS,
-  });
+  const ff = await run(videoProcessor, command, { input: keyframe, timeout: SNAPSHOT_TIMEOUT_MS });
   if (!ff.stdout.length) {
     throw new Error('ffmpeg decoded no picture');
   }
@@ -121,12 +120,12 @@ export async function probeVideoCodec(url: string, customFfmpeg?: string): Promi
     '-i', url,
   ];
   const videoProcessor = customFfmpeg || pathToFfmpeg as unknown as string || 'ffmpeg';
-  const result = await execa(videoProcessor, command, { env: process.env, reject: false, timeout: PROBE_TIMEOUT_MS });
-  return parseVideoCodec(result.stderr ?? '');
+  const result = await run(videoProcessor, command, { allowFailure: true, timeout: PROBE_TIMEOUT_MS });
+  return parseVideoCodec(result.stderr);
 }
 
 export class FfmpegProcess {
-  private ff: execa.ExecaChildProcess<string> | undefined;
+  private ff: ChildProcess | undefined;
   private killTimeout?: NodeJS.Timeout;
   private startTimeout?: NodeJS.Timeout;
 
@@ -153,7 +152,14 @@ export class FfmpegProcess {
     const videoProcessor = customFfmpeg || pathToFfmpeg as unknown as string || 'ffmpeg';
     let lastOutput = '';
     try {
-      this.ff = execa(videoProcessor, command, { env: process.env });
+      const ff = spawn(videoProcessor, command, { env: process.env });
+      this.ff = ff;
+      // Otherwise a live view open while Homebridge stops keeps the camera connected.
+      const killOnExit = () => ff.kill('SIGTERM');
+      process.once('exit', killOnExit);
+      ff.once('close', () => process.off('exit', killOnExit));
+      // Writing to an ffmpeg that has just ended is not worth crashing over.
+      ff.stdin?.on('error', () => undefined);
 
       this.startTimeout = setTimeout(() => {
         if (!started && callback && !startedCallback) {

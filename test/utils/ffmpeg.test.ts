@@ -1,16 +1,18 @@
-jest.mock('execa', () => jest.fn());
+jest.mock('../../src/utils/run', () => ({ run: jest.fn() }));
+jest.mock('child_process', () => ({ ...jest.requireActual('child_process'), spawn: jest.fn() }));
 
 import { EventEmitter } from 'events';
-import execa from 'execa';
+import { spawn } from 'child_process';
 import { Logging } from 'homebridge';
 import { checkFfmpegAvailability, FfmpegProcess, getSnapshot, parseVideoCodec, probeVideoCodec } from '../../src/utils/ffmpeg';
+import { run } from '../../src/utils/run';
 import { StreamingDelegate } from '../../src/utils/streaming-delegate';
 
 describe('checkFfmpegAvailability', () => {
   const createLog = () => ({ warn: jest.fn(), error: jest.fn() }) as unknown as Logging;
 
   beforeEach(() => {
-    (execa as unknown as jest.Mock).mockReset();
+    (run as jest.Mock).mockReset();
   });
 
   test('stays quiet when the bundled ffmpeg is present', async () => {
@@ -18,11 +20,11 @@ describe('checkFfmpegAvailability', () => {
     await checkFfmpegAvailability(log, '/path/to/bundled/ffmpeg');
     expect(log.warn).not.toHaveBeenCalled();
     expect(log.error).not.toHaveBeenCalled();
-    expect(execa).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
   });
 
   test('warns about the system-ffmpeg fallback when the bundled one is missing', async () => {
-    (execa as unknown as jest.Mock).mockResolvedValue({ stdout: '' });
+    (run as jest.Mock).mockResolvedValue({ stdout: '' });
     const log = createLog();
     await checkFfmpegAvailability(log, null);
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('--allow-scripts=ffmpeg-for-homebridge'));
@@ -30,7 +32,7 @@ describe('checkFfmpegAvailability', () => {
   });
 
   test('logs an error with the fix when no ffmpeg is available at all', async () => {
-    (execa as unknown as jest.Mock).mockRejectedValue(new Error('spawn ffmpeg ENOENT'));
+    (run as jest.Mock).mockRejectedValue(new Error('spawn ffmpeg ENOENT'));
     const log = createLog();
     await checkFfmpegAvailability(log, null);
     expect(log.error).toHaveBeenCalledWith(expect.stringContaining('Live view, snapshots and recording will not work'));
@@ -41,8 +43,7 @@ describe('checkFfmpegAvailability', () => {
 describe('FfmpegProcess', () => {
   test('redacts RTSP credentials from ffmpeg stderr in logs and in the error passed to HomeKit', () => {
     const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), stdout: new EventEmitter() });
-    (execa as unknown as jest.Mock).mockReset();
-    (execa as unknown as jest.Mock).mockReturnValue(child);
+    (spawn as jest.Mock).mockReturnValue(child);
     const log = { debug: jest.fn(), info: jest.fn(), error: jest.fn() } as unknown as Logging;
     const delegate = { controller: undefined, stopStream: jest.fn() } as unknown as StreamingDelegate;
     const callback = jest.fn();
@@ -63,14 +64,14 @@ describe('FfmpegProcess', () => {
 
 describe('getSnapshot', () => {
   beforeEach(() => {
-    (execa as unknown as jest.Mock).mockReset();
-    (execa as unknown as jest.Mock).mockResolvedValue({ stdout: Buffer.from('jpeg-data') });
+    (run as jest.Mock).mockReset();
+    (run as jest.Mock).mockResolvedValue({ stdout: Buffer.from('jpeg-data') });
   });
 
   test('forces TCP transport and a socket timeout to avoid UDP packet-loss corruption', async () => {
     await getSnapshot('rtsp://example.test/Streaming/Channels/1/', 'ffmpeg');
 
-    const [, command] = (execa as unknown as jest.Mock).mock.calls[0];
+    const [, command] = (run as jest.Mock).mock.calls[0];
     expect(command).toEqual(expect.arrayContaining(['-rtsp_transport', 'tcp']));
     expect(command).toEqual(expect.arrayContaining(['-timeout', '5000000']));
     expect(command).toEqual(expect.arrayContaining(['-probesize', '32768', '-analyzeduration', '500000']));
@@ -97,16 +98,16 @@ describe('parseVideoCodec', () => {
 
 describe('probeVideoCodec', () => {
   beforeEach(() => {
-    (execa as unknown as jest.Mock).mockReset();
+    (run as jest.Mock).mockReset();
   });
 
   test('opens the stream over TCP without failing on ffmpeg\'s no-output exit code', async () => {
-    (execa as unknown as jest.Mock).mockResolvedValue({ exitCode: 1, stderr: '  Stream #0:0: Video: hevc (Main)' });
+    (run as jest.Mock).mockResolvedValue({ stderr: '  Stream #0:0: Video: hevc (Main)' });
 
     await expect(probeVideoCodec('rtsp://example.test/', 'ffmpeg')).resolves.toBe('hevc');
 
-    const [, command, options] = (execa as unknown as jest.Mock).mock.calls[0];
+    const [, command, options] = (run as jest.Mock).mock.calls[0];
     expect(command).toEqual(expect.arrayContaining(['-rtsp_transport', 'tcp', '-i', 'rtsp://example.test/']));
-    expect(options).toEqual(expect.objectContaining({ reject: false }));
+    expect(options).toEqual(expect.objectContaining({ allowFailure: true }));
   });
 });

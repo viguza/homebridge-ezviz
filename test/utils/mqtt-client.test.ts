@@ -1,8 +1,8 @@
-jest.mock('axios', () => ({ post: jest.fn() }));
+jest.mock('../../src/utils/http', () => ({ httpRequest: jest.fn() }));
 jest.mock('mqtt', () => ({ connect: jest.fn() }));
 
 import { EventEmitter } from 'events';
-import axios from 'axios';
+import { httpRequest } from '../../src/utils/http';
 import mqtt from 'mqtt';
 import type { Logging } from 'homebridge';
 import { decodeMqttPayload, EzvizMqttClient } from '../../src/utils/mqtt-client';
@@ -85,7 +85,7 @@ describe('decodeMqttPayload', () => {
 
 describe('EzvizMqttClient connection logging', () => {
   test('logs a lost connection and each reconnect at info level (#53)', async () => {
-    (axios.post as jest.Mock)
+    (httpRequest as jest.Mock)
       .mockResolvedValueOnce({ data: { status: 200, data: { clientId: 'client-1' } } })
       .mockResolvedValueOnce({ data: { status: 200, ticket: 'ticket-1' } });
     const socket = Object.assign(new EventEmitter(), { subscribe: jest.fn(), end: jest.fn() });
@@ -95,7 +95,7 @@ describe('EzvizMqttClient connection logging', () => {
     const client = new EzvizMqttClient('push.example', 'session', 'user', jest.fn(), log, 'account-id');
     await client.connect();
     // Not a constant shared by every user (#62).
-    expect(new URLSearchParams((axios.post as jest.Mock).mock.calls[0][1]).get('mac')).toBe('account-id');
+    expect(new URLSearchParams((httpRequest as jest.Mock).mock.calls[0][0].data).get('mac')).toBe('account-id');
 
     socket.emit('connect', { sessionPresent: false });
     expect(log.info).not.toHaveBeenCalled();

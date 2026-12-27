@@ -1,5 +1,5 @@
-import axios from 'axios';
 import mqtt, { MqttClient } from 'mqtt';
+import { httpRequest } from './http.js';
 import { Logging } from 'homebridge';
 import { MQTT_APP_KEY, MQTT_APP_SECRET, MQTT_PORT } from '../api/ezviz-constants.js';
 
@@ -46,6 +46,12 @@ export function decodeMqttPayload(payload: Buffer): Record<string, unknown> {
   return data;
 }
 
+interface PushResponse {
+  status?: number;
+  data?: { clientId?: string };
+  ticket?: string;
+}
+
 export class EzvizMqttClient {
   private mqttClient: MqttClient | null = null;
   private clientId: string | null = null;
@@ -82,29 +88,31 @@ export class EzvizMqttClient {
 
   private async register(): Promise<string> {
     const auth = Buffer.from(`${MQTT_APP_KEY}:${MQTT_APP_SECRET}`).toString('base64');
-    const response = await axios.post(
-      `https://${this.pushAddr}/v1/getClientId`,
-      new URLSearchParams({
+    const response = await httpRequest<PushResponse>({
+      method: 'POST',
+      url: `https://${this.pushAddr}/v1/getClientId`,
+      data: new URLSearchParams({
         appKey: MQTT_APP_KEY,
         clientType: '5',
         mac: this.deviceId,
         token: '123456',
         version: 'v1.3.0',
       }).toString(),
-      { headers: { 'Authorization': `Basic ${auth}`, 'Content-Type': 'application/x-www-form-urlencoded' } },
-    );
+      headers: { 'Authorization': `Basic ${auth}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
     this.log.debug('MQTT register response:', JSON.stringify(response.data));
     if (response.data?.status !== 200) {
       throw new Error(`MQTT registration failed: ${JSON.stringify(response.data)}`);
     }
-    return response.data.data.clientId as string;
+    return response.data.data?.clientId as string;
   }
 
   private async startPush(): Promise<void> {
     this.log.debug(`MQTT startPush: clientId=${this.clientId} username=${this.username} sessionId=${this.sessionId?.slice(0, 8)}...`);
-    const response = await axios.post(
-      `https://${this.pushAddr}/api/push/start`,
-      new URLSearchParams({
+    const response = await httpRequest<PushResponse>({
+      method: 'POST',
+      url: `https://${this.pushAddr}/api/push/start`,
+      data: new URLSearchParams({
         appKey: MQTT_APP_KEY,
         clientId: this.clientId!,
         clientType: '5',
@@ -112,8 +120,8 @@ export class EzvizMqttClient {
         username: this.username,
         token: '123456',
       }).toString(),
-      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } },
-    );
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
     this.log.debug('MQTT startPush response:', JSON.stringify(response.data));
     if (response.data?.status !== 200) {
       throw new Error(`MQTT push start failed: ${JSON.stringify(response.data)}`);
@@ -126,17 +134,18 @@ export class EzvizMqttClient {
     if (!this.clientId) {
       return;
     }
-    await axios.post(
-      `https://${this.pushAddr}/api/push/stop`,
-      new URLSearchParams({
+    await httpRequest<PushResponse>({
+      method: 'POST',
+      url: `https://${this.pushAddr}/api/push/stop`,
+      data: new URLSearchParams({
         appKey: MQTT_APP_KEY,
         clientId: this.clientId,
         clientType: '5',
         sessionId: this.sessionId,
         username: this.username,
       }).toString(),
-      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } },
-    ).catch(() => undefined);
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    }).catch(() => undefined);
   }
 
   private connectMqtt(): void {

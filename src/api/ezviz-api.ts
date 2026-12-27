@@ -1,4 +1,3 @@
-import axios, { AxiosRequestConfig, Method } from 'axios';
 import querystring from 'querystring';
 import crypto, { randomBytes } from 'crypto';
 import { Logging } from 'homebridge';
@@ -27,6 +26,7 @@ import {
 } from './ezviz-constants.js';
 import { DefenceMode } from '../utils/enums.js';
 import { sendRequest } from './ezviz-requests.js';
+import { HttpMethod, httpRequest, HttpRequest } from '../utils/http.js';
 
 const DEVICE_LIST_PAGE_SIZE = 30;
 // Safety bound in case the API keeps reporting another page.
@@ -118,8 +118,8 @@ export class EZVIZAPI {
       featureCode: emailHash,
       password: passHash,
     });
-    const config: AxiosRequestConfig = {
-      method: 'post',
+    const config: HttpRequest = {
+      method: 'POST',
       timeout: EZVIZ_REQUEST_TIMEOUT_MS,
       url: `${this.config.domain}${EZVIZ_AUTH_ENDPOINT}`,
       headers: {
@@ -131,7 +131,7 @@ export class EZVIZAPI {
     };
   
     try {
-      const response = await axios(config);
+      const response = await httpRequest<Login & { retcode?: string | number }>(config);
       const auth = response.data;
       
       if (auth.retcode) {
@@ -207,8 +207,8 @@ export class EZVIZAPI {
       refreshSessionId: creds.rfSessionId,
     });
 
-    const config: AxiosRequestConfig = {
-      method: 'put',
+    const config: HttpRequest = {
+      method: 'PUT',
       timeout: EZVIZ_REQUEST_TIMEOUT_MS,
       url: `${this.config.domain}${API_ENDPOINT_REFRESH}`,
       headers: {
@@ -221,8 +221,8 @@ export class EZVIZAPI {
     };
 
     try {
-      const response = await axios(config);
-      const result = response.data as RefreshSession;
+      const response = await httpRequest<RefreshSession>(config);
+      const result = response.data;
 
       if (result.meta?.code !== 200) {
         this.log?.debug(`Session refresh rejected (code ${result.meta?.code}), falling back to full re-authentication`);
@@ -262,7 +262,7 @@ export class EZVIZAPI {
       'User-Agent': EZVIZ_USER_AGENT,
     };
   
-    const domainReq: AxiosRequestConfig = {
+    const domainReq: HttpRequest = {
       headers: headers,
       method: 'POST',
       timeout: EZVIZ_REQUEST_TIMEOUT_MS,
@@ -273,8 +273,8 @@ export class EZVIZAPI {
     };
   
     try {
-      const response = await axios(domainReq);
-      const domain = response.data as Domain;
+      const response = await httpRequest<Domain>(domainReq);
+      const domain = response.data;
       
       if (!domain.domain) {
         throw new Error('Invalid domain response from API');
@@ -289,7 +289,7 @@ export class EZVIZAPI {
 
   private request<T>(
     endpoint: string,
-    method: Method,
+    method: HttpMethod,
     data?: string,
     options: { timeoutMs?: number; networkRetries?: number } = {},
   ): Promise<T> {

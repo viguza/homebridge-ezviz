@@ -1,4 +1,3 @@
-import axios from 'axios';
 import {
   CameraController,
   CameraStreamingDelegate,
@@ -18,6 +17,7 @@ import {
   AudioInfo,
 } from 'homebridge';
 import { RtpSplitter, reservePorts } from './rtp.js';
+import { httpRequest } from './http.js';
 import { SwitchTypes } from './enums.js';
 import { FfmpegProcess, isFfmpegInstalled, getSnapshot, decodeKeyframe, getCodecsOutput, probeVideoCodec } from './ffmpeg.js';
 import { h264LevelName, h264ProfileName } from './h264.js';
@@ -163,15 +163,16 @@ export class StreamingDelegate implements CameraStreamingDelegate {
       return null;
     }
     try {
-      const response = await axios.get<ArrayBuffer>(cached.url, {
-        responseType: 'arraybuffer',
+      const response = await httpRequest<Buffer>({
+        url: cached.url,
+        responseType: 'buffer',
         timeout: ALARM_SNAPSHOT_FETCH_TIMEOUT_MS,
       });
       // With "Video & Picture Encryption" on, alarm pictures are encrypted: serving them as-is
       // gives HomeKit an unreadable image. Decrypt with the camera's verification code, and only
       // ever serve a real JPEG; anything else falls back to a live RTSP grab.
       const code = (this.deviceData.HBConfig as CameraConfig | undefined)?.code ?? '';
-      const image = decryptEzvizImage(Buffer.from(response.data), code);
+      const image = decryptEzvizImage(response.data, code);
       if (!isJpeg(image)) {
         this.log.debug(`Alarm snapshot for ${this.deviceData.Name} is not a JPEG, falling back to live grab`);
         return null;

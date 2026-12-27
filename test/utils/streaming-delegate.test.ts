@@ -1,13 +1,13 @@
-jest.mock('execa', () => jest.fn());
-jest.mock('axios', () => ({ get: jest.fn() }));
-// rtp.ts pulls in the ESM-only get-port, and these tests don't need real sockets.
+jest.mock('../../src/utils/run', () => ({ run: jest.fn() }));
+jest.mock('../../src/utils/http', () => ({ httpRequest: jest.fn() }));
+// These tests don't need real sockets.
 jest.mock('../../src/utils/rtp', () => ({
   reservePorts: async (count = 1) => Array.from({ length: count }, (_, i) => 40000 + i),
   RtpSplitter: jest.fn().mockImplementation(() => ({ close: jest.fn() })),
 }));
 
-import axios from 'axios';
-import execa from 'execa';
+import { httpRequest } from '../../src/utils/http';
+import { run } from '../../src/utils/run';
 import { HAP, Logging, PrepareStreamRequest, SnapshotRequest, StreamingRequest, VideoInfo, AudioInfo } from 'homebridge';
 import { StreamingDelegate } from '../../src/utils/streaming-delegate';
 import { HksvPrebuffer } from '../../src/utils/hksv-prebuffer';
@@ -38,7 +38,7 @@ type Internals = { getCommand(video: VideoInfo, audio: AudioInfo, sessionId: str
 
 /** Fakes ffmpeg: `-codecs` for the capability checks, and the probe's input summary. */
 function mockFfmpeg(probeStderr: string): void {
-  (execa as unknown as jest.Mock).mockImplementation(async (_path: string, args: string[]) =>
+  (run as jest.Mock).mockImplementation(async (_path: string, args: string[]) =>
     args.includes('-codecs') ? { stdout: '' } : { exitCode: 1, stderr: probeStderr });
 }
 
@@ -58,7 +58,7 @@ describe('StreamingDelegate live view codec', () => {
   const createLog = () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }) as unknown as Logging;
 
   beforeEach(() => {
-    (execa as unknown as jest.Mock).mockReset();
+    (run as jest.Mock).mockReset();
   });
 
   test('passes an H264 camera through unchanged', async () => {
@@ -141,7 +141,7 @@ describe('StreamingDelegate with a stream buffer', () => {
     const delegate = new StreamingDelegate(hap, device, createLog(), undefined, buffer);
     await delegate.prepareStream(prepareRequest, () => undefined);
     await new Promise((resolve) => setImmediate(resolve));
-    (execa as unknown as jest.Mock).mockClear();
+    (run as jest.Mock).mockClear();
 
     const callback = jest.fn();
     delegate.handleStreamRequest({ type: 'start', sessionID: 'session', video: videoInfo, audio: audioInfo } as unknown as StreamingRequest, callback);
@@ -149,7 +149,7 @@ describe('StreamingDelegate with a stream buffer', () => {
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(callback).toHaveBeenCalledWith(expect.any(Error));
-    expect(execa).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
   });
 });
 
@@ -162,7 +162,7 @@ describe('StreamingDelegate snapshots', () => {
   /** Fakes ffmpeg's snapshot output, counting how many times the camera was opened. */
   function mockSnapshots(grab: () => Promise<{ stdout: Buffer }>): { grabs: () => number } {
     let grabs = 0;
-    (execa as unknown as jest.Mock).mockReset().mockImplementation(async (_path: string, args: string[]) => {
+    (run as jest.Mock).mockReset().mockImplementation(async (_path: string, args: string[]) => {
       if (args.includes('-codecs')) {
         return { stdout: '' };
       }
@@ -204,7 +204,7 @@ describe('StreamingDelegate snapshots', () => {
 
   test('a slow live grab does not hold up a ready alarm picture', async () => {
     mockSnapshots(() => new Promise(() => undefined));
-    (axios.get as jest.Mock).mockResolvedValue({ data: jpeg });
+    (httpRequest as jest.Mock).mockResolvedValue({ data: jpeg });
     const delegate = new StreamingDelegate(hap, device, createLog(), freshAlarm);
 
     expect(await request(delegate)).toEqual(jpeg);
@@ -212,7 +212,7 @@ describe('StreamingDelegate snapshots', () => {
 
   test('an alarm picture that cannot be decrypted is never sent to HomeKit', async () => {
     mockSnapshots(async () => ({ stdout: live }));
-    (axios.get as jest.Mock).mockResolvedValue({ data: Buffer.from('hikencodepicture'.padEnd(80, 'x')) });
+    (httpRequest as jest.Mock).mockResolvedValue({ data: Buffer.from('hikencodepicture'.padEnd(80, 'x')) });
     const delegate = new StreamingDelegate(hap, device, createLog(), freshAlarm);
 
     expect(await request(delegate)).toEqual(live);

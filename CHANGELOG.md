@@ -19,10 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Motion alerts use the picture named in EZVIZ's push message right away, instead of looking it up in the alarm history first
 - Home, Disarmed, Away and Night now stay as chosen in HomeKit, including after a restart. Previously Disarmed turned into Home
 - A change made in the EZVIZ app reaches HomeKit after two readings in a row agree, so within about two minutes by default
+- The plugin installs about half as many packages. `axios`, `execa` and `get-port` were replaced with what Node.js already includes
 
 ### Fixed
 - Every user's plugin registered with EZVIZ's push service as the same device. It now uses your account's own identity, which may help with real-time alerts that stop arriving ([#62](https://github.com/viguza/homebridge-ezviz/issues/62))
 - Alarm pictures were passed to HomeKit still encrypted when the camera has "Video & Picture Encryption" on, which this plugin asks for. They're now decrypted with the camera's verification code ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
+- Failed requests to EZVIZ wrote the account's session, email and password hash to the Homebridge log
 - The Alarm Mode tile could stay on "Disarming..." when EZVIZ was slow to answer ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
 - HomeKit Secure Video recordings came out empty when motion happened before the prebuffer was ready, such as right after a restart or a camera reconnecting
 - HomeKit Secure Video recordings had no sound even with audio recording turned on. The plugin also looked for that setting in the wrong place, which logged a `Characteristic not in required or optional characteristic section` warning
