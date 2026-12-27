@@ -156,6 +156,12 @@ describe('HksvPrebuffer', () => {
       expect(args.join(' ')).not.toContain('frag_every_frame');
     });
 
+    test('does not trust the camera\'s clock', () => {
+      const args = (spawn as unknown as jest.Mock).mock.calls[0][1] as string[];
+      expect(args[args.indexOf('-use_wallclock_as_timestamps') + 1]).toBe('1');
+      expect(args.indexOf('-use_wallclock_as_timestamps')).toBeLessThan(args.indexOf('-i'));
+    });
+
     test('keeps ffmpeg from aborting when the audio starts before the video', () => {
       const args = (spawn as unknown as jest.Mock).mock.calls[0][1] as string[];
       expect(args[args.indexOf('-avoid_negative_ts') + 1]).toBe('disabled');

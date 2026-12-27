@@ -275,6 +275,9 @@ export class HksvPrebuffer {
 
     const videoProcessor = (pathToFfmpeg as unknown as string) || 'ffmpeg';
     const args = [
+      // Time packets by when they arrive. Some cameras report a random clock for their audio,
+      // which ffmpeg also applies to the video: it jumps by hours and ffmpeg aborts.
+      '-use_wallclock_as_timestamps', '1',
       '-rtsp_transport', 'tcp',
       // Exit (and get restarted) if the camera goes silent, rather than hang forever.
       '-timeout', '10000000',
@@ -285,6 +288,8 @@ export class HksvPrebuffer {
       '-map', '0:v:0',
       '-map', '0:a:0?',
       '-c:v', 'copy',
+      // Packets arrive unevenly, but audio has to be continuous.
+      '-af', 'aresample=async=1',
       // Not copied: some cameras send G.711, which mp4 can't carry.
       '-c:a', 'aac', '-ac', '1', '-ar', '16000', '-b:a', '32k',
       // Don't hold video back waiting for audio that has stalled.
