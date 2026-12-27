@@ -194,6 +194,53 @@ describe('HksvRecordingDelegate', () => {
     gen.return(undefined);
   });
 
+  describe('choosing whether to convert the video', () => {
+    async function recordingArgs(videoCodec: string | null, keyframeIntervalMs: number | null, input: string[] | null = ['-i', 'tcp://buffer']) {
+      const prebuffer = {
+        start: jest.fn(async () => undefined), stop: jest.fn(), getInput: jest.fn(async () => input), videoCodec, keyframeIntervalMs,
+      };
+      const delegate = new HksvRecordingDelegate(
+        'rtsp://camera/', 'Garage', createLogger(), () => true, prebuffer as unknown as HksvPrebuffer);
+      delegate.updateRecordingConfiguration({
+        ...testConfiguration, mediaContainerConfiguration: { type: 0, fragmentLength: 4000 },
+      } as CameraRecordingConfiguration);
+      delegate.updateRecordingActive(true);
+      const gen = startStream(delegate, 1);
+      await Promise.resolve();
+      await Promise.resolve();
+      const args = (spawn as unknown as jest.Mock).mock.calls[0][1] as string[];
+      delegate.closeRecordingStream(1, undefined);
+      spawnedProcesses[0].simulateExit();
+      gen.return(undefined);
+      return args;
+    }
+    const codec = (args: string[]) => args[args.indexOf('-c:v') + 1];
+
+    test('keeps an H264 camera\'s own video, grouped up to the fragment length', async () => {
+      const args = await recordingArgs('h264', 2000);
+      expect(codec(args)).toBe('copy');
+      expect(args[args.indexOf('-min_frag_duration') + 1]).toBe('3500000');
+      expect(args).toEqual(expect.arrayContaining(['-c:a', 'aac']));
+      expect(args).not.toContain('-vf');
+    });
+
+    test('converts anything HomeKit could not split or play', async () => {
+      expect(codec(await recordingArgs('hevc', 2000))).toBe('libx264');
+    });
+
+    test('converts when keyframes are too far apart', async () => {
+      expect(codec(await recordingArgs('h264', 8000))).toBe('libx264');
+    });
+
+    test('converts while the keyframe interval is still unknown', async () => {
+      expect(codec(await recordingArgs('h264', null))).toBe('libx264');
+    });
+
+    test('converts when recording straight from the camera', async () => {
+      expect(codec(await recordingArgs('h264', 2000, null))).toBe('libx264');
+    });
+  });
+
   test('records from the camera, with audio, while the prebuffer has nothing to offer yet', async () => {
     const prebuffer = { start: jest.fn(async () => undefined), stop: jest.fn(), getInput: jest.fn(async () => null) };
     const delegate = new HksvRecordingDelegate(

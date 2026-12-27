@@ -191,6 +191,13 @@ describe('HksvPrebuffer', () => {
       recording.socket.destroy();
     });
 
+    test('measures the time between the camera\'s keyframes', async () => {
+      await send(100_000, ftyp, moov, frame('<k1>', SYNC));
+      expect(prebuffer.keyframeIntervalMs).toBeNull();
+      await send(102_000, frame('<k2>', SYNC));
+      expect(prebuffer.keyframeIntervalMs).toBe(2_000);
+    });
+
     test('drops keyframe groups the pre-roll no longer needs', async () => {
       await send(100_000, ftyp, moov, frame('<k1>', SYNC));
       await send(101_000, frame('<k2>', SYNC));

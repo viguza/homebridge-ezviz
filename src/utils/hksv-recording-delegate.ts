@@ -26,6 +26,39 @@ function sampleRateHz(rate: AudioRecordingSamplerate): number {
   }
 }
 
+// How far a fragment's length may stray from the one HomeKit asked for.
+const FRAGMENT_TOLERANCE_MS = 500;
+
+function audioArgs(configuration: CameraRecordingConfiguration): string[] {
+  return [
+    '-map', '0:a:0?',
+    '-c:a', 'aac',
+    '-profile:a', configuration.audioCodec.type === AudioRecordingCodecType.AAC_LC ? 'aac_low' : 'aac_eld',
+    '-ar', `${sampleRateHz(configuration.audioCodec.samplerate)}`,
+    '-b:a', `${configuration.audioCodec.bitrate}k`,
+    '-ac', `${configuration.audioCodec.audioChannels ?? 1}`,
+  ];
+}
+
+/**
+ * Builds the ffmpeg args that repackage `input` for HKSV without converting its video. The
+ * camera's keyframes decide where fragments can start, so short intervals are grouped up
+ * to the length HomeKit asked for.
+ */
+function buildCopyArgs(input: string[], configuration: CameraRecordingConfiguration, includeAudio: boolean): string[] {
+  const minFragmentMs = configuration.mediaContainerConfiguration.fragmentLength - FRAGMENT_TOLERANCE_MS;
+  return [
+    ...input,
+    '-map', '0:v:0',
+    '-c:v', 'copy',
+    ...(includeAudio ? audioArgs(configuration) : ['-an']),
+    '-min_frag_duration', `${minFragmentMs * 1000}`,
+    '-f', 'mp4',
+    '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+    'pipe:1',
+  ];
+}
+
 /**
  * Builds the ffmpeg args that transcode `input` into the fragmented-mp4 output HKSV
  * expects, matching the H264/AAC parameters HomeKit selected for this recording.
@@ -53,7 +86,9 @@ function buildRecordingArgs(input: string[], configuration: CameraRecordingConfi
     '-pix_fmt', 'yuv420p',
     '-profile:v', profile,
     '-level:v', level,
-    '-preset', 'veryfast',
+    // The fastest one: a Raspberry Pi 4 can't keep up with 'veryfast', and a recording that
+    // falls behind real time can be dropped by HomeKit.
+    '-preset', 'ultrafast',
     '-tune', 'zerolatency',
     '-b:v', `${parameters.bitRate}k`,
     '-bufsize', `${parameters.bitRate * 2}k`,
@@ -61,19 +96,12 @@ function buildRecordingArgs(input: string[], configuration: CameraRecordingConfi
     '-g', `${fps * iFrameIntervalSeconds * 10}`,
     '-sc_threshold', '0',
     '-force_key_frames', `expr:gte(t,n_forced*${iFrameIntervalSeconds})`,
-    '-r', `${fps}`,
+    // A limit, not a target: repeating a 15fps camera's frames only doubles the work.
+    '-fpsmax', `${fps}`,
   ];
 
   if (includeAudio) {
-    const audioArgs = [
-      '-map', '0:a:0?',
-      '-c:a', 'aac',
-      '-profile:a', configuration.audioCodec.type === AudioRecordingCodecType.AAC_LC ? 'aac_low' : 'aac_eld',
-      '-ar', `${sampleRateHz(configuration.audioCodec.samplerate)}`,
-      '-b:a', `${configuration.audioCodec.bitrate}k`,
-      '-ac', `${configuration.audioCodec.audioChannels ?? 1}`,
-    ];
-    args.splice(args.indexOf('-an'), 1, ...audioArgs);
+    args.splice(args.indexOf('-an'), 1, ...audioArgs(configuration));
   }
 
   args.push(
@@ -141,9 +169,14 @@ export class HksvRecordingDelegate implements CameraRecordingDelegate {
     ];
 
     const videoProcessor = (pathToFfmpeg as unknown as string) || 'ffmpeg';
-    const args = buildRecordingArgs(input, configuration, includeAudio);
+    const copy = buffered !== null && this.canCopyVideo(configuration);
+    const args = copy
+      ? buildCopyArgs(input, configuration, includeAudio)
+      : buildRecordingArgs(input, configuration, includeAudio);
 
-    this.log.debug(`HKSV recording stream ${streamId} for ${this.cameraName} starting`);
+    this.log.debug(
+      `HKSV recording stream ${streamId} for ${this.cameraName} starting (${copy ? 'video as is' : 'converting video'})`,
+    );
     const cp = spawn(videoProcessor, args, { env: process.env });
     this.processes.set(streamId, cp);
     cp.stderr?.resume();
@@ -184,6 +217,16 @@ export class HksvRecordingDelegate implements CameraRecordingDelegate {
       this.processes.delete(streamId);
       this.stopFfmpeg(cp);
     }
+  }
+
+  /**
+   * Whether the camera's own video can be recorded as it is: H264, with keyframes often
+   * enough for the fragments HomeKit asked for. Converting needs far more CPU.
+   */
+  private canCopyVideo(configuration: CameraRecordingConfiguration): boolean {
+    const interval = this.prebuffer.keyframeIntervalMs;
+    return this.prebuffer.videoCodec === 'h264' && interval !== null
+      && interval <= configuration.mediaContainerConfiguration.fragmentLength + FRAGMENT_TOLERANCE_MS;
   }
 
   acknowledgeStream(streamId: number): void {

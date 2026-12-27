@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Live view and snapshots appear almost instantly on regular IP cameras. The plugin now keeps one stream open to each of them and starts from the latest full picture, instead of connecting and waiting for the camera to send the next one. HomeKit Secure Video recordings share that same stream. This uses constant local network traffic and one lightweight background ffmpeg process per camera. Battery cameras, doorbells and peepholes are left out so their batteries aren't drained
 - Snapshots without a prebuffer are faster: ffmpeg no longer spends about two seconds analyzing the stream first, simultaneous requests share one connection, and a slow alarm picture download no longer delays the live grab
+- HomeKit Secure Video recordings use far less CPU. H.264 cameras are recorded as they are instead of being converted, and other cameras are converted with a lighter setting. A Raspberry Pi 4 couldn't convert fast enough to keep up with a single recording
 - Motion alerts use the picture named in EZVIZ's push message right away, instead of looking it up in the alarm history first
 - Home, Disarmed, Away and Night now stay as chosen in HomeKit, including after a restart. Previously Disarmed turned into Home
 - A change made in the EZVIZ app reaches HomeKit after two readings in a row agree, so within about two minutes by default

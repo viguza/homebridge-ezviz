@@ -74,6 +74,8 @@ export class HksvPrebuffer {
   private groups: FrameGroup[] = [];
   private bufferedBytes = 0;
   private lastFragmentAt = 0;
+  private lastKeyframeAt = 0;
+  private keyframeInterval: number | null = null;
   private ftyp: Mp4Box | null = null;
   private moov: Mp4Box | null = null;
   private process: ChildProcess | null = null;
@@ -124,6 +126,11 @@ export class HksvPrebuffer {
   /** The camera's video codec, or null until the stream has started. */
   get videoCodec(): string | null {
     return this.moov ? readVideoCodec(this.moov) : null;
+  }
+
+  /** Time between the camera's last two keyframes, or null until two have arrived. */
+  get keyframeIntervalMs(): number | null {
+    return this.keyframeInterval;
   }
 
   /** A decodable mp4 holding just the latest keyframe, or null if there isn't one yet. */
@@ -193,6 +200,8 @@ export class HksvPrebuffer {
     this.groups = [];
     this.bufferedBytes = 0;
     this.lastFragmentAt = 0;
+    this.lastKeyframeAt = 0;
+    this.keyframeInterval = null;
     this.ftyp = null;
     this.moov = null;
   }
@@ -345,6 +354,8 @@ export class HksvPrebuffer {
 
     // Video is mapped first, so it's always track 1.
     if (info?.trackId === 1 && info.keyframe) {
+      this.keyframeInterval = this.lastKeyframeAt ? now - this.lastKeyframeAt : null;
+      this.lastKeyframeAt = now;
       this.groups.push({ time: now, fragments: [] });
       // Keep the newest group that starts before the pre-roll window, so the buffer
       // always covers the whole window and still begins on a keyframe.
