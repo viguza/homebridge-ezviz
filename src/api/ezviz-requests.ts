@@ -1,4 +1,4 @@
-import axios, { AxiosRequestConfig, Method, AxiosError } from 'axios';
+import { HttpError, HttpMethod, httpRequest, HttpRequest } from '../utils/http.js';
 import { RequestHeaders } from '../types/login.js';
 import { EZVIZConfig } from '../types/config.js';
 import { EZVIZ_CLIENT_TYPE, EZVIZ_USER_AGENT, EZVIZ_REQUEST_TIMEOUT_MS } from './ezviz-constants.js';
@@ -9,11 +9,7 @@ import { EZVIZ_CLIENT_TYPE, EZVIZ_USER_AGENT, EZVIZ_REQUEST_TIMEOUT_MS } from '.
  * never retried here since retrying won't change the outcome.
  */
 export function isRetryableError(error: unknown): boolean {
-  const axiosError = error as AxiosError;
-  if (axiosError.response) {
-    return axiosError.response.status >= 500;
-  }
-  return Boolean(axiosError.isAxiosError);
+  return error instanceof HttpError && (error.status === undefined || error.status >= 500);
 }
 
 /**
@@ -42,7 +38,7 @@ export async function withNetworkRetry<T>(fn: () => Promise<T>, retries: number)
  * @param {EZVIZConfig} config  The config used to authenticate request
  * @param {string} hostname     The base uri to send the request
  * @param {string} endpoint     The endpoint to send the request
- * @param {Method} method       Usually 'GET' or 'POST'
+ * @param {HttpMethod} method       Usually 'GET' or 'POST'
  * @param {ResponseType} type   The type of return object (Usually 'json')
  * @param {object} data         The body of the request or null if a 'GET'
  * @param {object} options      timeoutMs overrides the default request timeout;
@@ -56,7 +52,7 @@ export async function sendRequest<T>(
   config: EZVIZConfig,
   hostname: string,
   endpoint: string,
-  method: Method,
+  method: HttpMethod,
   data?: string,
   retries = 3,
   options: { timeoutMs?: number; networkRetries?: number; onUnauthorized?: () => Promise<boolean> } = {},
@@ -72,21 +68,20 @@ export async function sendRequest<T>(
   };
 
   const url = hostname + endpoint;
-  const req: AxiosRequestConfig = {
+  const req: HttpRequest = {
     method,
     url,
     data,
-    headers,
-    responseType: 'json',
+    headers: { ...headers },
     timeout: timeoutMs,
   };
 
   try {
-    const response = await withNetworkRetry(() => axios(req), networkRetries);
+    const response = await withNetworkRetry(() => httpRequest<T>(req), networkRetries);
     return response.data;
   } catch (error) {
-    const axiosError = error as AxiosError;
-    if (retries > 0 && onUnauthorized && axiosError.response?.status === 401 && await onUnauthorized()) {
+    const unauthorized = error instanceof HttpError && error.status === 401;
+    if (retries > 0 && onUnauthorized && unauthorized && await onUnauthorized()) {
       return sendRequest(config, hostname, endpoint, method, data, retries - 1, options);
     }
     throw error;

@@ -1,10 +1,8 @@
-// The camera accessory pulls in the streaming delegate, which depends on the
-// ESM-only `get-port`. Stubbing it keeps this suite from needing it.
 jest.mock('../../src/accessories/ip-camera', () => ({ IPCamera: class {} }));
 jest.mock('../../src/utils/mqtt-client', () => ({ EzvizMqttClient: class {} }));
 
 import type { API, Logging } from 'homebridge';
-import { AxiosError } from 'axios';
+import { HttpError } from '../../src/utils/http';
 import { EZVIZPlatform } from '../../src/platform';
 import { EZVIZAPI } from '../../src/api/ezviz-api';
 import { EZVIZConfig } from '../../src/types/config';
@@ -21,10 +19,8 @@ function buildPlatform(): EZVIZPlatform {
   return new EZVIZPlatform(log, config, api);
 }
 
-function networkError(): AxiosError {
-  const error = new Error('getaddrinfo ENOTFOUND apiius.ezvizlife.com') as AxiosError;
-  error.isAxiosError = true;
-  return error;
+function networkError(): HttpError {
+  return new HttpError('getaddrinfo ENOTFOUND apiius.ezvizlife.com', undefined, 'ENOTFOUND');
 }
 
 describe('authenticateWithRetry', () => {

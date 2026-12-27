@@ -1,4 +1,4 @@
-import axios from 'axios';
+import { httpRequest } from '../../src/utils/http';
 import { Logging } from 'homebridge';
 import { EZVIZAPI } from '../../src/api/ezviz-api';
 import { EZVIZConfig } from '../../src/types/config';
@@ -13,7 +13,7 @@ import {
   EZVIZ_REQUEST_TIMEOUT_MS,
 } from '../../src/api/ezviz-constants';
 
-jest.mock('axios');
+jest.mock('../../src/utils/http', () => ({ ...jest.requireActual('../../src/utils/http'), httpRequest: jest.fn() }));
 jest.mock('../../src/api/ezviz-requests', () => ({
   sendRequest: jest.fn(),
 }));
@@ -58,7 +58,7 @@ describe('EZVIZAPI', () => {
           retcode: 1001,
         },
       };
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce(mockResponse);
+      (httpRequest as jest.Mock).mockResolvedValueOnce(mockResponse);
       const credentials = await ezvizApi.authenticate();
       expect(credentials).toBeUndefined();
       expect(mockLog.error).toHaveBeenCalledWith('Login error: 1001');
@@ -72,7 +72,7 @@ describe('EZVIZAPI', () => {
           },
         },
       };
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce(mockResponse);
+      (httpRequest as jest.Mock).mockResolvedValueOnce(mockResponse);
       const credentials = await ezvizApi.authenticate();
       expect(credentials).toBeUndefined();
       expect(mockLog.error).toHaveBeenCalledWith('2 Factor Authentication accounts are not supported at this time.');
@@ -82,7 +82,7 @@ describe('EZVIZAPI', () => {
       const mockResponse = {
         data: {},
       };
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce(mockResponse);
+      (httpRequest as jest.Mock).mockResolvedValueOnce(mockResponse);
       const credentials = await ezvizApi.authenticate();
       expect(credentials).toBeUndefined();
     });
@@ -99,14 +99,14 @@ describe('EZVIZAPI', () => {
           },
         },
       };
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce(mockResponse);
+      (httpRequest as jest.Mock).mockResolvedValueOnce(mockResponse);
       const credentials = await ezvizApi.authenticate();
       expect(credentials).toBeDefined();
       expect(credentials?.sessionId).toBe('mockSessionId');
     });
 
     test('should log error if login fails', async () => {
-      (axios as jest.MockedFunction<typeof axios>).mockRejectedValueOnce(new Error('Login failed'));
+      (httpRequest as jest.Mock).mockRejectedValueOnce(new Error('Login failed'));
       await expect(ezvizApi.authenticate()).rejects.toThrow('Login failed');
       expect(mockLog.error).toHaveBeenCalledWith('Unable to login:', expect.any(Error));
     });
@@ -134,20 +134,20 @@ describe('EZVIZAPI', () => {
 
     test('getDomain should return domain string', async () => {
       const mockResponse = { data: { domain: 'api.ezviz.com' } };
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValue(mockResponse);
+      (httpRequest as jest.Mock).mockResolvedValue(mockResponse);
       const domain = await ezvizApi.getDomain(1);
       expect(domain).toBe('https://api.ezviz.com');
     });
 
     test('should log error if get domain fails', async () => {
-      (axios as jest.MockedFunction<typeof axios>).mockRejectedValueOnce(new Error('Get domain failed'));
+      (httpRequest as jest.Mock).mockRejectedValueOnce(new Error('Get domain failed'));
       await expect(ezvizApi.getDomain(1)).rejects.toThrow('Get domain failed');
       expect(mockLog.error).toHaveBeenCalledWith('Error fetching domain:', expect.any(Error));
     });
 
     test('should throw error if domain response is invalid', async () => {
       const mockResponse = { data: {} };
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce(mockResponse);
+      (httpRequest as jest.Mock).mockResolvedValueOnce(mockResponse);
       await expect(ezvizApi.getDomain(1)).rejects.toThrow('Invalid domain response from API');
     });
   });
@@ -198,7 +198,7 @@ describe('EZVIZAPI', () => {
           },
         },
       };
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce(mockResponse);
+      (httpRequest as jest.Mock).mockResolvedValueOnce(mockResponse);
 
       const credentials = await ezvizApi.refreshSession();
 
@@ -218,7 +218,7 @@ describe('EZVIZAPI', () => {
           },
         },
       };
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce(mockResponse);
+      (httpRequest as jest.Mock).mockResolvedValueOnce(mockResponse);
 
       const credentials = await ezvizApi.refreshSession();
 
@@ -229,19 +229,19 @@ describe('EZVIZAPI', () => {
     test('should fall back to authenticate() when rfSessionId is missing', async () => {
       mockConfig.credentials = { ...mockCredentials, rfSessionId: undefined as unknown as string };
       const authenticateSpy = jest.spyOn(ezvizApi, 'authenticate').mockResolvedValueOnce(mockCredentials);
-      const axiosCallsBefore = (axios as jest.MockedFunction<typeof axios>).mock.calls.length;
+      const axiosCallsBefore = (httpRequest as jest.Mock).mock.calls.length;
 
       await ezvizApi.refreshSession();
 
       expect(authenticateSpy).toHaveBeenCalledTimes(1);
-      expect((axios as jest.MockedFunction<typeof axios>).mock.calls.length).toBe(axiosCallsBefore);
+      expect((httpRequest as jest.Mock).mock.calls.length).toBe(axiosCallsBefore);
     });
 
     test('should fall back to authenticate() when API returns non-200', async () => {
       const mockResponse = {
         data: { meta: { code: 401 } },
       };
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce(mockResponse);
+      (httpRequest as jest.Mock).mockResolvedValueOnce(mockResponse);
       const authenticateSpy = jest.spyOn(ezvizApi, 'authenticate').mockResolvedValueOnce(mockCredentials);
 
       await ezvizApi.refreshSession();
@@ -250,7 +250,7 @@ describe('EZVIZAPI', () => {
     });
 
     test('should fall back to authenticate() on network error', async () => {
-      (axios as jest.MockedFunction<typeof axios>).mockRejectedValueOnce(new Error('Network error'));
+      (httpRequest as jest.Mock).mockRejectedValueOnce(new Error('Network error'));
       const authenticateSpy = jest.spyOn(ezvizApi, 'authenticate').mockResolvedValueOnce(mockCredentials);
 
       await ezvizApi.refreshSession();
@@ -260,7 +260,7 @@ describe('EZVIZAPI', () => {
 
     test('should preserve username and pushAddr, which the MQTT reconnect needs', async () => {
       mockConfig.credentials = { ...mockCredentials, username: 'ezvizUser', pushAddr: 'push.example.com' };
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce({
+      (httpRequest as jest.Mock).mockResolvedValueOnce({
         data: { meta: { code: 200 }, sessionInfo: { sessionId: 'newSessionId', refreshSessionId: 'newRfSessionId' } },
       });
 
@@ -272,19 +272,19 @@ describe('EZVIZAPI', () => {
     });
 
     test('concurrent callers share a single refresh request', async () => {
-      (axios as jest.MockedFunction<typeof axios>).mockReset();
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce({
+      (httpRequest as jest.Mock).mockReset();
+      (httpRequest as jest.Mock).mockResolvedValueOnce({
         data: { meta: { code: 200 }, sessionInfo: { sessionId: 'newSessionId', refreshSessionId: 'newRfSessionId' } },
       });
 
       const [a, b] = await Promise.all([ezvizApi.refreshSession(), ezvizApi.refreshSession()]);
 
-      expect(axios).toHaveBeenCalledTimes(1);
+      expect(httpRequest).toHaveBeenCalledTimes(1);
       expect(a).toBe(b);
     });
 
     test('notifies onSessionRefreshed after a successful refresh', async () => {
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce({
+      (httpRequest as jest.Mock).mockResolvedValueOnce({
         data: { meta: { code: 200 }, sessionInfo: { sessionId: 'newSessionId', refreshSessionId: 'newRfSessionId' } },
       });
       const onSessionRefreshed = jest.fn();
@@ -296,7 +296,7 @@ describe('EZVIZAPI', () => {
     });
 
     test('does not notify onSessionRefreshed when refresh and re-auth both fail', async () => {
-      (axios as jest.MockedFunction<typeof axios>).mockRejectedValueOnce(new Error('Network error'));
+      (httpRequest as jest.Mock).mockRejectedValueOnce(new Error('Network error'));
       jest.spyOn(ezvizApi, 'authenticate').mockResolvedValueOnce(undefined);
       const onSessionRefreshed = jest.fn();
       ezvizApi.onSessionRefreshed = onSessionRefreshed;
@@ -324,12 +324,12 @@ describe('EZVIZAPI', () => {
           sessionInfo: { sessionId: 'newSessionId', refreshSessionId: 'newRfSessionId' },
         },
       };
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce(mockResponse);
+      (httpRequest as jest.Mock).mockResolvedValueOnce(mockResponse);
 
       await ezvizApi.refreshSession();
 
-      expect(axios).toHaveBeenCalledWith(expect.objectContaining({
-        method: 'put',
+      expect(httpRequest).toHaveBeenCalledWith(expect.objectContaining({
+        method: 'PUT',
         url: expect.stringContaining('/v3/apigateway/login'),
         data: expect.stringContaining('refreshSessionId=mockRfSessionId'),
       }));
@@ -771,10 +771,10 @@ describe('EZVIZAPI', () => {
 
   describe('request timeouts', () => {
     test('should bound the authentication request', async () => {
-      (axios as jest.MockedFunction<typeof axios>).mockResolvedValueOnce({ data: { meta: { code: 200 } } });
+      (httpRequest as jest.Mock).mockResolvedValueOnce({ data: { meta: { code: 200 } } });
       await ezvizApi.authenticate();
 
-      expect(axios).toHaveBeenCalledWith(expect.objectContaining({
+      expect(httpRequest).toHaveBeenCalledWith(expect.objectContaining({
         timeout: EZVIZ_REQUEST_TIMEOUT_MS,
       }));
     });
