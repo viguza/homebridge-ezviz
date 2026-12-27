@@ -6,9 +6,8 @@ import { CameraConfig } from '../types/config.js';
  * was offline at discovery time and has no CONNECTION entry).
  */
 export function getCameraLocalIp(deviceData: DeviceData): string | undefined {
-  return deviceData.Wifi?.address && deviceData.Wifi.address !== '0.0.0.0'
-    ? deviceData.Wifi.address
-    : deviceData.Connection?.localIp || undefined;
+  // Devices with nothing to report have 0.0.0.0, which would reach Homebridge's own host.
+  return [deviceData.Wifi?.address, deviceData.Connection?.localIp].find((ip) => ip && ip !== '0.0.0.0');
 }
 
 export function getRtspUrl(deviceData: DeviceData): string {

@@ -46,6 +46,7 @@ jest.mock('../../src/utils/mp4-parser', () => ({
 }));
 
 import { spawn } from 'child_process';
+import { parseMp4Boxes } from '../../src/utils/mp4-parser';
 import { HksvPrebuffer } from '../../src/utils/hksv-prebuffer';
 import { HksvRecordingDelegate } from '../../src/utils/hksv-recording-delegate';
 
@@ -107,7 +108,7 @@ describe('HksvRecordingDelegate', () => {
   }
 
   test('closeRecordingStream kills only the process belonging to its own streamId', () => {
-    const delegate = new HksvRecordingDelegate('rtsp://user:pass@camera/Streaming/Channels/1/', 'Garage', createLogger(), () => false);
+    const delegate = new HksvRecordingDelegate(() => 'rtsp://user:pass@camera/Streaming/Channels/1/', 'Garage', createLogger(), () => false);
     delegate.updateRecordingConfiguration(testConfiguration);
 
     const gen1 = startStream(delegate, 1);
@@ -128,7 +129,7 @@ describe('HksvRecordingDelegate', () => {
   });
 
   test('escalates to SIGKILL if the process ignores SIGTERM, tracking real exit rather than kill() having been called', () => {
-    const delegate = new HksvRecordingDelegate('rtsp://user:pass@camera/Streaming/Channels/1/', 'Garage', createLogger(), () => false);
+    const delegate = new HksvRecordingDelegate(() => 'rtsp://user:pass@camera/Streaming/Channels/1/', 'Garage', createLogger(), () => false);
     delegate.updateRecordingConfiguration(testConfiguration);
 
     const gen = startStream(delegate, 1);
@@ -147,7 +148,7 @@ describe('HksvRecordingDelegate', () => {
   });
 
   test('does not escalate to SIGKILL once the process has actually exited', () => {
-    const delegate = new HksvRecordingDelegate('rtsp://user:pass@camera/Streaming/Channels/1/', 'Garage', createLogger(), () => false);
+    const delegate = new HksvRecordingDelegate(() => 'rtsp://user:pass@camera/Streaming/Channels/1/', 'Garage', createLogger(), () => false);
     delegate.updateRecordingConfiguration(testConfiguration);
 
     const gen = startStream(delegate, 1);
@@ -165,7 +166,7 @@ describe('HksvRecordingDelegate', () => {
   });
 
   test('scales to the resolution HomeKit selected', () => {
-    const delegate = new HksvRecordingDelegate('rtsp://camera/', 'Garage', createLogger(), () => false);
+    const delegate = new HksvRecordingDelegate(() => 'rtsp://camera/', 'Garage', createLogger(), () => false);
     delegate.updateRecordingConfiguration(testConfiguration);
     const gen = startStream(delegate, 1);
 
@@ -179,7 +180,7 @@ describe('HksvRecordingDelegate', () => {
   });
 
   test('only the forced keyframes can start a fragment, so none is shorter than HomeKit expects', () => {
-    const delegate = new HksvRecordingDelegate('rtsp://camera/', 'Garage', createLogger(), () => false);
+    const delegate = new HksvRecordingDelegate(() => 'rtsp://camera/', 'Garage', createLogger(), () => false);
     delegate.updateRecordingConfiguration(testConfiguration);
     const gen = startStream(delegate, 1);
 
@@ -200,7 +201,7 @@ describe('HksvRecordingDelegate', () => {
         start: jest.fn(async () => undefined), stop: jest.fn(), getInput: jest.fn(async () => input), videoCodec, keyframeIntervalMs,
       };
       const delegate = new HksvRecordingDelegate(
-        'rtsp://camera/', 'Garage', createLogger(), () => true, prebuffer as unknown as HksvPrebuffer);
+        () => 'rtsp://camera/', 'Garage', createLogger(), () => true, prebuffer as unknown as HksvPrebuffer);
       delegate.updateRecordingConfiguration({
         ...testConfiguration, mediaContainerConfiguration: { type: 0, fragmentLength: 4000 },
       } as CameraRecordingConfiguration);
@@ -244,7 +245,7 @@ describe('HksvRecordingDelegate', () => {
   test('records from the camera, with audio, while the prebuffer has nothing to offer yet', async () => {
     const prebuffer = { start: jest.fn(async () => undefined), stop: jest.fn(), getInput: jest.fn(async () => null) };
     const delegate = new HksvRecordingDelegate(
-      'rtsp://camera/', 'Garage', createLogger(), () => true, prebuffer as unknown as HksvPrebuffer);
+      () => 'rtsp://camera/', 'Garage', createLogger(), () => true, prebuffer as unknown as HksvPrebuffer);
     delegate.updateRecordingConfiguration(testConfiguration);
     delegate.updateRecordingActive(true);
     const gen = startStream(delegate, 1);
@@ -260,5 +261,28 @@ describe('HksvRecordingDelegate', () => {
     delegate.closeRecordingStream(1, undefined);
     spawnedProcesses[0].simulateExit();
     gen.return(undefined);
+  });
+
+  test('tells HomeKit the clip is complete when the camera drops, but not when HomeKit ended it', async () => {
+    const record = async (closedByHomeKit: boolean) => {
+      const delegate = new HksvRecordingDelegate(() => 'rtsp://camera/', 'Garage', createLogger(), () => false);
+      delegate.updateRecordingConfiguration(testConfiguration);
+      const box = (type: string) => ({ type, header: Buffer.from(type), data: Buffer.alloc(0) });
+      (parseMp4Boxes as jest.Mock).mockImplementationOnce(async function* () {
+        yield* ['ftyp', 'moov', 'moof', 'mdat'].map(box);
+        if (closedByHomeKit) {
+          delegate.closeRecordingStream(1, undefined);
+        }
+        spawnedProcesses[spawnedProcesses.length - 1].simulateExit();
+        throw new Error('stream ended before 8 bytes were available');
+      });
+      const last: boolean[] = [];
+      for await (const packet of delegate.handleRecordingStreamRequest(1)) {
+        last.push(packet.isLast);
+      }
+      return last;
+    };
+    await expect(record(false)).resolves.toEqual([false, false, true]);
+    await expect(record(true)).resolves.toEqual([false, false]);
   });
 });

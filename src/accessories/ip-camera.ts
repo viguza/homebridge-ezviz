@@ -12,6 +12,7 @@ import { HKSV_PREBUFFER_LENGTH_MS, HksvPrebuffer } from '../utils/hksv-prebuffer
 import { getCameraLocalIp, getRtspUrl } from '../utils/rtsp-url.js';
 import type { EZVIZPlatform } from '../platform.js';
 import { EZVIZAPI } from '../api/ezviz-api.js';
+import type { DeviceData } from '../types/data.js';
 import { DeviceTypes, SwitchTypes } from '../utils/enums.js';
 
 const STATE_REFRESH_INTERVAL_MS = 60_000;
@@ -27,6 +28,7 @@ export class IPCamera {
   private readonly streamingDelegate: StreamingDelegate;
   private readonly motionService: Service;
   private cameraController?: CameraController;
+  private readonly streamBuffer?: HksvPrebuffer;
   private cameraActive = true;
   private reachable = true;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -51,42 +53,48 @@ export class IPCamera {
       ?.some((s: { type: number }) => s.type === SwitchTypes.Privacy) ?? false;
     const hksvEnabled = Boolean(this.platform.config.enableHksv);
 
-    // CameraOperatingMode is also created internally by HAP-NodeJS's RecordingManagement
-    // whenever `recording` options are supplied below — it's the one service here that
-    // isn't exclusively ours, so a stale instance from a previous run (e.g. HKSV just got
-    // toggled on/off) can't safely be reused: drop any existing one and let whichever path
-    // owns it this run — RecordingManagement for HKSV, or us for privacy-only — create it
-    // fresh. Without this, a leftover manually-created instance collides with the one
-    // RecordingManagement creates as soon as HKSV is turned on.
-    const existingOperatingModeService = this.accessory.getService(this.platform.Service.CameraOperatingMode);
-    if (existingOperatingModeService) {
-      this.accessory.removeService(existingOperatingModeService);
+    // CameraOperatingMode holds the "record" and "notify" state HomeKit keeps for a camera.
+    // With HKSV it belongs to HAP-NodeJS's RecordingManagement, without it to us. A cached
+    // one is only dropped when its owner changed (HKSV was turned on or off, or the privacy
+    // switch is gone). Dropping it otherwise makes HAP-NodeJS, which restores it from its
+    // own saved state, believe it is still on the accessory: the service then disappears
+    // from HomeKit until the next restart and comes back with a new id, and the Home app
+    // stops recording and notifying.
+    const cachedOperatingMode = this.accessory.getService(this.platform.Service.CameraOperatingMode);
+    const ownedByRecording = Boolean(this.accessory.getService(this.platform.Service.CameraRecordingManagement));
+    const keepOperatingMode = hksvEnabled ? ownedByRecording : supportsPrivacySwitch && !ownedByRecording;
+    if (cachedOperatingMode && !keepOperatingMode) {
+      this.accessory.removeService(cachedOperatingMode);
     }
 
     if (!hksvEnabled && supportsPrivacySwitch) {
       // Privacy toggle, surfaced as HomeKit's native "Camera Off" control instead of a
       // separate switch accessory. HomeKitCameraActive=true means the camera is active
       // (EZVIZ privacy mode disabled); false means EZVIZ privacy mode is enabled.
-      this.operatingModeService = this.accessory.addService(this.platform.Service.CameraOperatingMode);
+      if (cachedOperatingMode && keepOperatingMode) {
+        this.operatingModeService = cachedOperatingMode;
+      } else {
+        this.operatingModeService = this.accessory.addService(this.platform.Service.CameraOperatingMode);
 
-      // EventSnapshotsActive/PeriodicSnapshotsActive are required characteristics of this
-      // service per the HAP spec — set statically so the service is valid and the Home app
-      // actually renders the "Camera" toggle in the camera's settings sheet.
-      this.operatingModeService.setCharacteristic(this.platform.Characteristic.EventSnapshotsActive, true);
-      this.operatingModeService.setCharacteristic(this.platform.Characteristic.PeriodicSnapshotsActive, true);
+        // Required characteristics of this service per the HAP spec, so the Home app
+        // renders the "Camera" toggle. Only set once: HomeKit owns them afterwards.
+        this.operatingModeService.setCharacteristic(this.platform.Characteristic.EventSnapshotsActive, true);
+        this.operatingModeService.setCharacteristic(this.platform.Characteristic.PeriodicSnapshotsActive, true);
+      }
 
       this.wirePrivacyToggle(this.operatingModeService);
     }
 
-    const rtspUrl = getRtspUrl(accessory.context.device);
+    const device: DeviceData = accessory.context.device;
+    const getUrl = () => getCameraLocalIp(device) ? getRtspUrl(device) : null;
     // A permanent connection would drain a battery, and EZVIZ's doorbells and peepholes
     // are mostly battery powered too, so only regular IP cameras keep one open.
-    const alwaysOn = accessory.context.device.Type === DeviceTypes.IPC
-      && Boolean(getCameraLocalIp(accessory.context.device));
+    const alwaysOn = device.Type === DeviceTypes.IPC;
     // One connection per camera, shared by live view, snapshots and HKSV recording.
     const streamBuffer = hksvEnabled || alwaysOn
-      ? new HksvPrebuffer(rtspUrl, accessory.context.device.Name, this.platform.log, alwaysOn)
+      ? new HksvPrebuffer(getUrl, accessory.context.device.Name, this.platform.log, alwaysOn)
       : undefined;
+    this.streamBuffer = streamBuffer;
     if (alwaysOn) {
       streamBuffer?.start().catch((error) => {
         this.platform.log.error(`Failed to start the stream buffer for ${accessory.context.device.Name}:`, error);
@@ -114,7 +122,7 @@ export class IPCamera {
     if (!getCameraLocalIp(accessory.context.device)) {
       this.platform.log.warn(
         `${accessory.context.device.Name}: EZVIZ reported no local IP address (camera offline?). ` +
-        'Live view and recording will fail until it is back online and Homebridge is restarted.',
+        'Live view and recording will work once it is back online.',
       );
     }
 
@@ -187,7 +195,7 @@ export class IPCamera {
           },
         },
         delegate: new HksvRecordingDelegate(
-          rtspUrl,
+          getUrl,
           accessory.context.device.Name,
           this.platform.log,
           () => Boolean(this.cameraController?.recordingManagement?.recordingManagementService
@@ -291,6 +299,11 @@ export class IPCamera {
    */
   getMotionService(): Service {
     return this.motionService;
+  }
+
+  /** Called when EZVIZ reports a different address for the camera. */
+  onAddressChanged(): void {
+    this.streamBuffer?.retryNow();
   }
 
   /**

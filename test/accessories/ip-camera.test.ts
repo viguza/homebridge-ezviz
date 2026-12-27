@@ -9,10 +9,9 @@ import type { EZVIZPlatform } from '../../src/platform';
 import { IPCamera } from '../../src/accessories/ip-camera';
 import { HksvRecordingDelegate } from '../../src/utils/hksv-recording-delegate';
 
-// Uses the real HAP-NodeJS services, since a fake one would accept a characteristic that
-// doesn't belong to it.
-test('recordings follow the audio setting HomeKit changes', () => {
-  const accessory = new hap.Accessory('Garage', hap.uuid.generate('garage'));
+const SAVED = 'ip-camera-test';
+
+function configure(accessory: hap.Accessory, { enableHksv = true, privacySwitch = false } = {}): IPCamera {
   Object.assign(accessory, {
     context: {
       device: {
@@ -21,14 +20,31 @@ test('recordings follow the audio setting HomeKit changes', () => {
         DeviceInfo: { deviceSerial: 'SERIAL', deviceSubCategory: 'C6', channelNumber: 1 },
         HBConfig: { username: 'admin', code: 'ABCDEF' },
         Connection: { localIp: '192.168.1.50', localRtspPort: 554 },
-        Switches: [],
+        Switches: privacySwitch ? [{ type: 7, enable: false }] : [],
       },
     },
   });
   const log = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
-  new IPCamera({} as EZVIZAPI, {
-    api: { hap }, Service: hap.Service, Characteristic: hap.Characteristic, config: { enableHksv: true }, log,
+  const camera = new IPCamera({ getSwitchState: async () => false } as unknown as EZVIZAPI, {
+    api: { hap }, Service: hap.Service, Characteristic: hap.Characteristic, config: { enableHksv }, log,
   } as unknown as EZVIZPlatform, accessory as never);
+  camera.stopPolling();
+  return camera;
+}
+
+/** What Homebridge does with a cached accessory when it restarts. */
+function restart(accessory: hap.Accessory): hap.Accessory {
+  return hap.Accessory.deserialize(JSON.parse(JSON.stringify(hap.Accessory.serialize(accessory))));
+}
+
+const services = (accessory: hap.Accessory) => accessory.services.map((s) => `${s.UUID}|${s.subtype ?? ''}`).sort();
+const newCamera = () => new hap.Accessory('Garage', hap.uuid.generate(SAVED));
+
+// These use the real HAP-NodeJS services, since fake ones would accept a characteristic
+// that doesn't belong to them, and wouldn't restore saved ones the way HomeKit sees it.
+test('recordings follow the audio setting HomeKit changes', () => {
+  const accessory = newCamera();
+  configure(accessory);
 
   const isAudioActive = (HksvRecordingDelegate as unknown as jest.Mock).mock.calls[0][3] as () => boolean;
   const management = accessory.getService(hap.Service.CameraRecordingManagement)!;
@@ -38,4 +54,41 @@ test('recordings follow the audio setting HomeKit changes', () => {
   management.updateCharacteristic(hap.Characteristic.RecordingAudioActive, 1);
   expect(isAudioActive()).toBe(true);
   expect(operatingMode.testCharacteristic(hap.Characteristic.RecordingAudioActive)).toBe(false);
+});
+
+test.each([
+  ['with HKSV', { enableHksv: true, privacySwitch: false }],
+  ['with HKSV and a privacy switch', { enableHksv: true, privacySwitch: true }],
+  ['with only a privacy switch', { enableHksv: false, privacySwitch: true }],
+])('a camera %s keeps the same services after every restart', (_name, options) => {
+  let accessory = newCamera();
+  configure(accessory, options);
+  const expected = services(accessory);
+  expect(accessory.getService(hap.Service.CameraOperatingMode)).toBeDefined();
+
+  for (let i = 0; i < 3; i++) {
+    accessory = restart(accessory);
+    // Taking the service off, even to put it back, can make HomeKit see a different one.
+    const removed = jest.spyOn(accessory, 'removeService');
+    configure(accessory, options);
+    expect(removed).not.toHaveBeenCalled();
+    expect(services(accessory)).toEqual(expected);
+  }
+});
+
+test('the operating mode follows HKSV being turned on and off', () => {
+  let accessory = newCamera();
+  configure(accessory, { enableHksv: false, privacySwitch: true });
+  const count = () => accessory.services.filter((s) => s.UUID === hap.Service.CameraOperatingMode.UUID).length;
+
+  for (const enableHksv of [true, false, true]) {
+    accessory = restart(accessory);
+    configure(accessory, { enableHksv, privacySwitch: true });
+    expect(count()).toBe(1);
+    expect(Boolean(accessory.getService(hap.Service.CameraRecordingManagement))).toBe(enableHksv);
+  }
+
+  accessory = restart(accessory);
+  configure(accessory, { enableHksv: false, privacySwitch: false });
+  expect(count()).toBe(0);
 });

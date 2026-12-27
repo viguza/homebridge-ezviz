@@ -128,11 +128,11 @@ export class HksvRecordingDelegate implements CameraRecordingDelegate {
   private readonly processes = new Map<number, ChildProcess>();
 
   constructor(
-    private readonly rtspUrl: string,
+    private readonly getUrl: () => string | null,
     private readonly cameraName: string,
     private readonly log: Logging,
     private readonly getRecordingAudioActive: () => boolean,
-    private readonly prebuffer = new HksvPrebuffer(rtspUrl, cameraName, log),
+    private readonly prebuffer = new HksvPrebuffer(getUrl, cameraName, log),
   ) {}
 
   updateRecordingActive(active: boolean): void {
@@ -164,8 +164,16 @@ export class HksvRecordingDelegate implements CameraRecordingDelegate {
     const buffered = this.active
       ? await this.prebuffer.getInput(configuration.prebufferLength ?? HKSV_PREBUFFER_LENGTH_MS)
       : null;
+    const url = this.getUrl();
+    if (!buffered && !url) {
+      this.log.error(`HKSV recording requested for ${this.cameraName}, whose address isn't known yet`);
+      return;
+    }
     const input = buffered ?? [
-      '-rtsp_transport', 'tcp', '-probesize', '32768', '-analyzeduration', '500000', '-i', this.rtspUrl,
+      '-rtsp_transport', 'tcp',
+      // Without it, a camera that accepts the connection but never answers hangs ffmpeg.
+      '-timeout', '10000000',
+      '-probesize', '32768', '-analyzeduration', '500000', '-i', url!,
     ];
 
     const videoProcessor = (pathToFfmpeg as unknown as string) || 'ffmpeg';
@@ -189,32 +197,42 @@ export class HksvRecordingDelegate implements CameraRecordingDelegate {
     let moof: Buffer | null = null;
 
     try {
-      if (!cp.stdout) {
-        throw new Error('ffmpeg produced no stdout stream');
-      }
+      try {
+        if (!cp.stdout) {
+          throw new Error('ffmpeg produced no stdout stream');
+        }
 
-      for await (const box of parseMp4Boxes(cp.stdout)) {
-        if (!sawMoov) {
-          pendingInit.push(box.header, box.data);
-          if (box.type === 'moov') {
-            sawMoov = true;
-            yield { data: Buffer.concat(pendingInit), isLast: false };
-            pendingInit = [];
+        for await (const box of parseMp4Boxes(cp.stdout)) {
+          if (!sawMoov) {
+            pendingInit.push(box.header, box.data);
+            if (box.type === 'moov') {
+              sawMoov = true;
+              yield { data: Buffer.concat(pendingInit), isLast: false };
+              pendingInit = [];
+            }
+            continue;
           }
-          continue;
-        }
 
-        if (box.type === 'moof') {
-          moof = Buffer.concat([box.header, box.data]);
-        } else if (box.type === 'mdat' && moof) {
-          yield { data: Buffer.concat([moof, box.header, box.data]), isLast: false };
-          moof = null;
+          if (box.type === 'moof') {
+            moof = Buffer.concat([box.header, box.data]);
+          } else if (box.type === 'mdat' && moof) {
+            yield { data: Buffer.concat([moof, box.header, box.data]), isLast: false };
+            moof = null;
+          }
         }
+      } catch (error) {
+        this.log.debug(`HKSV recording stream ${streamId} for ${this.cameraName} ended: ${(error as Error).message}`);
       }
-    } catch (error) {
-      this.log.debug(`HKSV recording stream ${streamId} for ${this.cameraName} ended: ${(error as Error).message}`);
+
+      // Still registered means HomeKit didn't end it: the camera dropped. Unless told that
+      // this is all there is, HomeKit keeps waiting for the rest of the clip.
+      if (sawMoov && this.processes.get(streamId) === cp) {
+        yield { data: Buffer.alloc(0), isLast: true };
+      }
     } finally {
-      this.processes.delete(streamId);
+      if (this.processes.get(streamId) === cp) {
+        this.processes.delete(streamId);
+      }
       this.stopFfmpeg(cp);
     }
   }

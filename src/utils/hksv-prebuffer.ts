@@ -25,6 +25,8 @@ const QUICK_RESTART_DELAY_MS = 1_000;
 const MAX_BUFFERED_BYTES = 64 * 1024 * 1024;
 // Frames arrive many times a second, so a longer gap means the camera has stalled.
 const STALE_AFTER_MS = 5_000;
+// A reader this far behind has stalled: more would only fill up memory.
+const MAX_READER_BACKLOG_BYTES = 64 * 1024 * 1024;
 
 // How long to wait for a connection already being made before trying a separate one.
 const READY_TIMEOUT_MS = 6_000;
@@ -91,7 +93,8 @@ export class HksvPrebuffer {
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
-    private readonly rtspUrl: string,
+    // Read on every connection, since a camera's address can change. Null while unknown.
+    private readonly getUrl: () => string | null,
     private readonly cameraName: string,
     private readonly log: Logging,
     readonly alwaysOn = false,
@@ -133,6 +136,11 @@ export class HksvPrebuffer {
     return this.moov ? readVideoCodec(this.moov) : null;
   }
 
+  /** Whether the stream has sound, or null until it has started. */
+  get hasAudio(): boolean | null {
+    return this.moov ? this.moov.data.includes('soun') : null;
+  }
+
   /** Time between the camera's last two keyframes, or null until two have arrived. */
   get keyframeIntervalMs(): number | null {
     return this.keyframeInterval;
@@ -165,11 +173,10 @@ export class HksvPrebuffer {
    * just reached the camera, so it's known to be back.
    */
   retryNow(): void {
-    if (!this.restartTimer) {
-      return;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
     }
-    clearTimeout(this.restartTimer);
-    this.restartTimer = null;
     this.restart();
   }
 
@@ -246,7 +253,13 @@ export class HksvPrebuffer {
         }
       }
 
-      const onFragment = (fragment: Buffer) => socket.write(fragment);
+      const onFragment = (fragment: Buffer) => {
+        if (socket.writableLength > MAX_READER_BACKLOG_BYTES) {
+          socket.destroy();
+          return;
+        }
+        socket.write(fragment);
+      };
       // A restarted camera stream has a new init segment and timeline, so it can't be
       // spliced onto this one.
       const onReset = () => socket.end();
@@ -268,6 +281,10 @@ export class HksvPrebuffer {
   }
 
   private async doStart(): Promise<void> {
+    const url = this.getUrl();
+    if (!url) {
+      return; // retryNow() is called once the address is known
+    }
     const server = createServer((socket) => {
       server.close();
       this.consume(socket).catch((error) => {
@@ -290,7 +307,7 @@ export class HksvPrebuffer {
       // Same trimmed analysis as live view, so the buffer is ready sooner.
       '-probesize', '32768',
       '-analyzeduration', '500000',
-      '-i', this.rtspUrl,
+      '-i', url,
       '-map', '0:v:0',
       '-map', '0:a:0?',
       '-c:v', 'copy',

@@ -23,7 +23,7 @@ describe('HksvPrebuffer', () => {
   test('restarts with a fresh init segment after ffmpeg exits on its own', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
     const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
-    const prebuffer = new HksvPrebuffer('rtsp://user:pass@camera/', 'Garage', log);
+    const prebuffer = new HksvPrebuffer(() => 'rtsp://user:pass@camera/', 'Garage', log);
     const internals = prebuffer as unknown as { ftyp: unknown; moov: unknown };
     const spawnMock = spawn as unknown as jest.Mock;
     spawnMock.mockClear();
@@ -49,7 +49,7 @@ describe('HksvPrebuffer', () => {
   test('reopens a connection that had been working for a while right away', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
     const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
-    const prebuffer = new HksvPrebuffer('rtsp://user:pass@camera/', 'Garage', log);
+    const prebuffer = new HksvPrebuffer(() => 'rtsp://user:pass@camera/', 'Garage', log);
     const internals = prebuffer as unknown as { addFragment: (moof: Mp4Box, mdat: Mp4Box) => void };
     const box = { type: 'moof', header: Buffer.alloc(8), data: Buffer.alloc(0) } as Mp4Box;
     const spawnMock = spawn as unknown as jest.Mock;
@@ -79,7 +79,7 @@ describe('HksvPrebuffer', () => {
   test('backs off while the camera stays unreachable, and reconnects at once when told it is back', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
     const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
-    const prebuffer = new HksvPrebuffer('rtsp://user:pass@camera/', 'Garage', log, true);
+    const prebuffer = new HksvPrebuffer(() => 'rtsp://user:pass@camera/', 'Garage', log, true);
     const spawnMock = spawn as unknown as jest.Mock;
     spawnMock.mockClear();
     const settle = async () => {
@@ -111,7 +111,7 @@ describe('HksvPrebuffer', () => {
   test('does not restart after stop()', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
     const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
-    const prebuffer = new HksvPrebuffer('rtsp://user:pass@camera/', 'Garage', log);
+    const prebuffer = new HksvPrebuffer(() => 'rtsp://user:pass@camera/', 'Garage', log);
     const spawnMock = spawn as unknown as jest.Mock;
     spawnMock.mockClear();
 
@@ -126,7 +126,7 @@ describe('HksvPrebuffer', () => {
 
   test('a server error after listening is logged instead of crashing the process', async () => {
     const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
-    const prebuffer = new HksvPrebuffer('rtsp://user:pass@camera/', 'Garage', log);
+    const prebuffer = new HksvPrebuffer(() => 'rtsp://user:pass@camera/', 'Garage', log);
     await prebuffer.start();
 
     try {
@@ -167,7 +167,7 @@ describe('HksvPrebuffer', () => {
     beforeEach(async () => {
       now = 100_000;
       jest.spyOn(Date, 'now').mockImplementation(() => now);
-      prebuffer = new HksvPrebuffer('rtsp://user:pass@camera/', 'Garage', log);
+      prebuffer = new HksvPrebuffer(() => 'rtsp://user:pass@camera/', 'Garage', log);
       (spawn as unknown as jest.Mock).mockClear();
       await prebuffer.start();
       const args = (spawn as unknown as jest.Mock).mock.calls[0][1] as string[];
@@ -277,11 +277,39 @@ describe('HksvPrebuffer', () => {
 
   test('keeps running when HKSV stops if live view wants it always on', async () => {
     const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
-    const prebuffer = new HksvPrebuffer('rtsp://user:pass@camera/', 'Garage', log, true);
+    const prebuffer = new HksvPrebuffer(() => 'rtsp://user:pass@camera/', 'Garage', log, true);
     (spawn as unknown as jest.Mock).mockClear();
     await prebuffer.start();
     prebuffer.stop();
     expect((spawn as unknown as jest.Mock).mock.results[0].value.kill).not.toHaveBeenCalled();
+    (prebuffer as unknown as { server: Server }).server.close();
+  });
+
+  test('waits for the camera\'s address, and uses the current one on every connection', async () => {
+    const log = { debug: jest.fn(), error: jest.fn() } as unknown as Logging;
+    let url: string | null = null;
+    const prebuffer = new HksvPrebuffer(() => url, 'Garage', log, true);
+    const spawnMock = spawn as unknown as jest.Mock;
+    spawnMock.mockClear();
+    const settle = async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+
+    await prebuffer.start();
+    expect(spawnMock).not.toHaveBeenCalled();
+    await expect(prebuffer.waitUntilReady()).resolves.toBe(false);
+
+    url = 'rtsp://10.0.0.7/';
+    prebuffer.retryNow();
+    await settle();
+    expect(spawnMock.mock.calls[0][1]).toContain('rtsp://10.0.0.7/');
+
+    url = 'rtsp://10.0.0.8/';
+    spawnMock.mock.results[0].value.emit('exit', 1, null);
+    prebuffer.retryNow();
+    await settle();
+    expect(spawnMock.mock.calls[1][1]).toContain('rtsp://10.0.0.8/');
     (prebuffer as unknown as { server: Server }).server.close();
   });
 });
