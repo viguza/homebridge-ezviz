@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-27
+
 ### Added
 - `securitySystem` settings for the Alarm Mode accessory: hide or rename it, choose which modes HomeKit offers, delay arming Away, and more ([#63](https://github.com/viguza/homebridge-ezviz/issues/63), thanks @mathevin)
 - `rtspCheck` setting (off by default) that regularly checks whether RTSP is still on, since some cameras turn it off after a power cut. It logs a warning with the steps to turn it back on ([#63](https://github.com/viguza/homebridge-ezviz/issues/63))
@@ -35,9 +37,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HomeKit Secure Video recordings ignored the resolution HomeKit selected and encoded the camera's full resolution, using much more CPU on 2K+ cameras
 - HomeKit Secure Video: a camera that stopped responding without closing its connection left the prebuffer stuck. It now reconnects
 - Reconnection attempts to a camera that stays unreachable are now spaced out, up to 5 minutes apart, instead of repeating every 10 seconds
-
-### Removed
-- Nothing yet
 
 ## [2.3.0] - 2026-10-15
 
