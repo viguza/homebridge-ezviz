@@ -28,7 +28,6 @@ function configure(accessory: hap.Accessory, { enableHksv = true, privacySwitch 
   const camera = new IPCamera({ getSwitchState: async () => false } as unknown as EZVIZAPI, {
     api: { hap }, Service: hap.Service, Characteristic: hap.Characteristic, config: { enableHksv }, log,
   } as unknown as EZVIZPlatform, accessory as never);
-  camera.stopPolling();
   return camera;
 }
 
@@ -91,4 +90,23 @@ test('the operating mode follows HKSV being turned on and off', () => {
   accessory = restart(accessory);
   configure(accessory, { enableHksv: false, privacySwitch: false });
   expect(count()).toBe(0);
+});
+
+test('the privacy switch is not asked for before signing in, and keeps its last state until then', async () => {
+  let accessory = newCamera();
+  configure(accessory, { privacySwitch: true });
+  accessory.getService(hap.Service.CameraOperatingMode)!.updateCharacteristic(hap.Characteristic.HomeKitCameraActive, 0);
+  accessory = restart(accessory);
+  const camera = configure(accessory, { privacySwitch: true });
+  const getSwitchState = jest.fn(async () => false);
+  Object.assign(camera, { api: { getSwitchState } });
+  expect(camera.getCameraActive()).toBe(false);
+
+  camera.startPolling();
+  camera.startPolling();
+  expect(getSwitchState).toHaveBeenCalledTimes(1);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(camera.getCameraActive()).toBe(true);
+  camera.stop();
 });

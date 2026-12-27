@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Cameras are ready as soon as Homebridge starts, instead of after signing in to EZVIZ. Until then, a home hub that reconnected was told its recording channel had been opened when it hadn't, which could leave it without recordings. Live view and snapshots also work sooner, and when EZVIZ can't be reached
+
 ## [2.4.1] - 2026-12-27
 
 ### Fixed

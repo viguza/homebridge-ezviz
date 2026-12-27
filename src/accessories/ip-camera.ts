@@ -29,6 +29,7 @@ export class IPCamera {
   private readonly motionService: Service;
   private cameraController?: CameraController;
   private readonly streamBuffer?: HksvPrebuffer;
+  private hasPrivacyToggle = false;
   private cameraActive = true;
   private reachable = true;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -78,6 +79,7 @@ export class IPCamera {
 
         // Required characteristics of this service per the HAP spec, so the Home app
         // renders the "Camera" toggle. Only set once: HomeKit owns them afterwards.
+        this.operatingModeService.setCharacteristic(this.platform.Characteristic.HomeKitCameraActive, true);
         this.operatingModeService.setCharacteristic(this.platform.Characteristic.EventSnapshotsActive, true);
         this.operatingModeService.setCharacteristic(this.platform.Characteristic.PeriodicSnapshotsActive, true);
       }
@@ -235,12 +237,20 @@ export class IPCamera {
    * owns (HKSV enabled). Only called when the device actually reports a privacy switch.
    */
   private wirePrivacyToggle(service: Service): void {
+    // What HomeKit last saw, until the first refresh.
+    this.cameraActive = Boolean(service.getCharacteristic(this.platform.Characteristic.HomeKitCameraActive).value ?? true);
     service.getCharacteristic(this.platform.Characteristic.HomeKitCameraActive)
       .onSet(this.setCameraActive.bind(this))
       .onGet(this.getCameraActive.bind(this));
+    this.hasPrivacyToggle = true;
+  }
 
-    this.refreshCameraActiveState();
-    this.refreshTimer = setInterval(() => this.refreshCameraActiveState(), STATE_REFRESH_INTERVAL_MS);
+  /** Starts following the privacy switch. Needs a session, so not before signing in to EZVIZ. */
+  startPolling(): void {
+    if (this.hasPrivacyToggle && !this.refreshTimer) {
+      this.refreshCameraActiveState();
+      this.refreshTimer = setInterval(() => this.refreshCameraActiveState(), STATE_REFRESH_INTERVAL_MS);
+    }
   }
 
   /**
@@ -314,6 +324,12 @@ export class IPCamera {
       clearInterval(this.refreshTimer);
       this.refreshTimer = null;
     }
+  }
+
+  /** Closes everything the camera keeps open, for one that is being removed. */
+  stop(): void {
+    this.stopPolling();
+    this.streamBuffer?.close();
   }
 
   /**
