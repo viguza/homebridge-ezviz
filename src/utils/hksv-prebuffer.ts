@@ -74,6 +74,8 @@ export class HksvPrebuffer {
   private groups: FrameGroup[] = [];
   private bufferedBytes = 0;
   private lastFragmentAt = 0;
+  private lastKeyframeAt = 0;
+  private keyframeInterval: number | null = null;
   private ftyp: Mp4Box | null = null;
   private moov: Mp4Box | null = null;
   private process: ChildProcess | null = null;
@@ -124,6 +126,11 @@ export class HksvPrebuffer {
   /** The camera's video codec, or null until the stream has started. */
   get videoCodec(): string | null {
     return this.moov ? readVideoCodec(this.moov) : null;
+  }
+
+  /** Time between the camera's last two keyframes, or null until two have arrived. */
+  get keyframeIntervalMs(): number | null {
+    return this.keyframeInterval;
   }
 
   /** A decodable mp4 holding just the latest keyframe, or null if there isn't one yet. */
@@ -193,6 +200,8 @@ export class HksvPrebuffer {
     this.groups = [];
     this.bufferedBytes = 0;
     this.lastFragmentAt = 0;
+    this.lastKeyframeAt = 0;
+    this.keyframeInterval = null;
     this.ftyp = null;
     this.moov = null;
   }
@@ -281,10 +290,15 @@ export class HksvPrebuffer {
       // Don't hold video back waiting for audio that has stalled.
       '-max_interleave_delta', '500000',
       '-f', 'mp4',
-      // One frame per fragment. Not frag_every_frame: when two audio packets arrive
-      // together, ffmpeg gives them the same timestamp and one of them is lost.
+      // Keep the camera's timing instead of moving the first frame to zero (frag_discont
+      // writes it as is). When the audio turns out to start before the video, that move
+      // leaves it below zero and ffmpeg aborts. Starting at 10 s leaves room for it.
+      '-output_ts_offset', '10',
+      '-avoid_negative_ts', 'disabled',
+      // One frame per fragment. Not frag_every_frame: when two packets arrive together,
+      // ffmpeg gives them the same timestamp and one of them is lost.
       '-frag_duration', '1',
-      '-movflags', 'empty_moov+default_base_moof',
+      '-movflags', 'empty_moov+default_base_moof+frag_discont',
       `tcp://127.0.0.1:${port}`,
     ];
 
@@ -292,12 +306,18 @@ export class HksvPrebuffer {
     this.process = cp;
     // ffmpeg writes its normal progress output to stderr even on success; only the
     // process exit code indicates an actual failure.
-    cp.stderr?.resume();
+    let lastOutput = '';
+    cp.stderr?.on('data', (chunk) => {
+      lastOutput = (lastOutput + String(chunk)).slice(-2_000);
+    });
     cp.on('exit', (code, signal) => {
       this.log.debug(`HKSV prebuffer ffmpeg for ${this.cameraName} exited (code=${code}, signal=${signal})`);
+      // The progress line is rewritten constantly and says nothing about why it stopped.
+      const reason = lastOutput.split(/[\r\n]+/).filter((line) => line.trim() && !line.includes('speed=')).slice(-3);
       if (this.process !== cp) {
         return;
       }
+      this.log.debug(`HKSV prebuffer ffmpeg for ${this.cameraName} last said: ${redactCredentials(reason.join(' | '))}`);
       // Died on its own (RTSP drop, camera reboot) rather than via stop(): drop this
       // instance's init segment so a restarted process's ftyp/moov aren't mistaken for
       // media boxes, and bring it back so later recordings still get pre-roll.
@@ -345,6 +365,8 @@ export class HksvPrebuffer {
 
     // Video is mapped first, so it's always track 1.
     if (info?.trackId === 1 && info.keyframe) {
+      this.keyframeInterval = this.lastKeyframeAt ? now - this.lastKeyframeAt : null;
+      this.lastKeyframeAt = now;
       this.groups.push({ time: now, fragments: [] });
       // Keep the newest group that starts before the pre-roll window, so the buffer
       // always covers the whole window and still begins on a keyframe.

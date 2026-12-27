@@ -156,6 +156,13 @@ describe('HksvPrebuffer', () => {
       expect(args.join(' ')).not.toContain('frag_every_frame');
     });
 
+    test('keeps ffmpeg from aborting when the audio starts before the video', () => {
+      const args = (spawn as unknown as jest.Mock).mock.calls[0][1] as string[];
+      expect(args[args.indexOf('-avoid_negative_ts') + 1]).toBe('disabled');
+      expect(Number(args[args.indexOf('-output_ts_offset') + 1])).toBeGreaterThan(0);
+      expect(args[args.indexOf('-movflags') + 1]).toContain('frag_discont');
+    });
+
     test('waits for the first keyframe of a connection being made instead of asking for another', async () => {
       const pending = prebuffer.getInput(4000);
       await send(100_000, ftyp, moov, frame('<p0>'));
@@ -189,6 +196,13 @@ describe('HksvPrebuffer', () => {
       expect(recording.text()).toBe('ftyp moov <k1> <p1> <k2> <a2> <p2> <k3> <p3> <p4>');
       live.socket.destroy();
       recording.socket.destroy();
+    });
+
+    test('measures the time between the camera\'s keyframes', async () => {
+      await send(100_000, ftyp, moov, frame('<k1>', SYNC));
+      expect(prebuffer.keyframeIntervalMs).toBeNull();
+      await send(102_000, frame('<k2>', SYNC));
+      expect(prebuffer.keyframeIntervalMs).toBe(2_000);
     });
 
     test('drops keyframe groups the pre-roll no longer needs', async () => {
