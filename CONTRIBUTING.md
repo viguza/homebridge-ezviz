@@ -17,7 +17,7 @@ The plugin masks camera credentials in RTSP URLs, but review logs before posting
 
 ## Development setup
 
-Requirements: Node.js 18, 20, 22 or 24, and an EZVIZ account with at least one device if you want to test against real hardware.
+Requirements: Node.js 22, 24 or 26, and an EZVIZ account with at least one device if you want to test against real hardware.
 
 ```bash
 git clone https://github.com/viguza/homebridge-ezviz.git

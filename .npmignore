@@ -137,3 +137,7 @@ web_modules/
 .pnp.*
 
 test/
+
+# Documentation and images shown on GitHub
+docs/
+assets/
