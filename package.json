@@ -1,6 +1,6 @@
 {
   "name": "@viguza/homebridge-ezviz",
-  "displayName": "EZVIZ Homebridge Plugin",
+  "displayName": "EZVIZ",
   "type": "module",
   "version": "2.4.2",
   "private": false,

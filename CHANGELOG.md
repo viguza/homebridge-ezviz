@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The plugin is now called "EZVIZ" in the Homebridge UI, instead of "EZVIZ Homebridge Plugin"
+
 ## [2.4.2] - 2026-12-27
 
 ### Fixed
@@ -366,6 +369,9 @@ When contributing to this project, please update this changelog by adding a new 
 
 ```markdown
 ## [Unreleased]
+
+### Changed
+- The plugin is now called "EZVIZ" in the Homebridge UI, instead of "EZVIZ Homebridge Plugin"
 
 ### Added
 - New features
