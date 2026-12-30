@@ -370,9 +370,6 @@ When contributing to this project, please update this changelog by adding a new 
 ```markdown
 ## [Unreleased]
 
-### Changed
-- The plugin is now called "EZVIZ" in the Homebridge UI, instead of "EZVIZ Homebridge Plugin"
-
 ### Added
 - New features
 
