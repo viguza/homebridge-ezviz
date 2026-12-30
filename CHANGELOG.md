@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.3] - 2026-12-30
+
 ### Changed
 - The plugin is now called "EZVIZ" in the Homebridge UI, instead of "EZVIZ Homebridge Plugin"
+- `ffmpeg-for-homebridge` is now 2.2.3 or newer, which fixes a high-severity advisory in its `tar` dependency
 
 ## [2.4.2] - 2026-12-27
 

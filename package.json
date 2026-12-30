@@ -2,7 +2,7 @@
   "name": "@viguza/homebridge-ezviz",
   "displayName": "EZVIZ",
   "type": "module",
-  "version": "2.4.2",
+  "version": "2.4.3",
   "private": false,
   "description": "Homebridge plugin for EZVIZ cameras, doorbells, smart plugs and alarm modes, with live view, HomeKit Secure Video and motion alerts.",
   "author": "Victor Guzman",
@@ -21,7 +21,8 @@
   },
   "keywords": [
     "homebridge-plugin",
-    "ezviz"
+    "ezviz",
+    "supports-hap"
   ],
   "main": "dist/index.js",
   "engines": {
@@ -56,7 +57,7 @@
     "typescript-eslint": "^8.70.1"
   },
   "dependencies": {
-    "ffmpeg-for-homebridge": "^2.2.2",
+    "ffmpeg-for-homebridge": "^2.2.3",
     "mqtt": "^5.16.0"
   },
   "allowScripts": {

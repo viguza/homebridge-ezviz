@@ -5,6 +5,7 @@
   "headerDisplay": "Instructions for setting up the config can be found on the [Github](https://github.com/viguza/homebridge-ezviz).",
   "schema": {
     "type": "object",
+    "required": ["email", "password"],
     "properties": {
       "name": {
         "title": "Name",
@@ -1400,13 +1401,11 @@
       },
       "email": {
         "title": "Email",
-        "type": "string",
-        "required": true
+        "type": "string"
       },
       "password": {
         "title": "Password",
-        "type": "string",
-        "required": true
+        "type": "string"
       },
       "cameras": {
         "title": "Cameras",
@@ -1414,23 +1413,21 @@
         "items": {
           "title": "Camera Setup",
           "type": "object",
+          "required": ["serial", "username", "code"],
           "properties": {
             "serial": {
               "title": "Device Serial",
-              "type": "string",
-              "required": true
+              "type": "string"
             },
             "username": {
               "title": "Username",
               "type": "string",
-              "default": "admin",
-              "required": true
+              "default": "admin"
             },
             "code": {
               "title": "Verification Code",
               "description": "The verification code is usually located on the side of the camera.",
-              "type": "string",
-              "required": true
+              "type": "string"
             },
             "motionPollInterval": {
               "title": "Motion Poll Interval (seconds)",
@@ -1454,17 +1451,16 @@
         "items": {
           "title": "Plug Setup",
           "type": "object",
+          "required": ["serial", "code"],
           "properties": {
             "serial": {
               "title": "Device Serial",
-              "type": "string",
-              "required": true
+              "type": "string"
             },
             "code": {
               "title": "Verification Code",
               "description": "The verification code is usually located on the side of the plug.",
-              "type": "string",
-              "required": true
+              "type": "string"
             }
           }
         }
