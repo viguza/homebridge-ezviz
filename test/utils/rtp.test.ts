@@ -27,12 +27,13 @@ describe('RtpSplitter', () => {
 
   /** Sends packets to a splitter, and returns what it passed on to ffmpeg's RTCP port. */
   async function passedOn(controllerAddress: string | undefined, packets: Buffer[]): Promise<Buffer[]> {
-    const [port] = await reservePorts();
     const [rtcp, audio, sender] = await Promise.all([open(), open(), open()]);
     const received: Buffer[] = [];
     rtcp.on('message', (message) => received.push(message));
-    const splitter = new RtpSplitter(port, rtcp.address().port, audio.address().port, controllerAddress);
+    const splitter = new RtpSplitter(0, rtcp.address().port, audio.address().port, controllerAddress);
     await new Promise<void>((resolve) => splitter.socket.once('listening', () => resolve()));
+    // Chosen by the system: one reserved beforehand could be taken by another socket by now.
+    const { port } = splitter.socket.address();
     for (const packet of packets) {
       await new Promise((resolve) => sender.send(packet, port, '127.0.0.1', resolve));
     }
