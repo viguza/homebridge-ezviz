@@ -17,6 +17,7 @@ import { isRetryableError } from './api/ezviz-requests.js';
 import { EZVIZConfig, CameraConfig } from './types/config.js';
 import { Credentials } from './types/login.js';
 import { DeviceTypes, CAMERA_DEVICE_TYPES } from './utils/enums.js';
+import { setDeviceConfig } from './utils/device-config.js';
 import { getCameraLocalIp } from './utils/rtsp-url.js';
 import { ListDevicesResponse } from './types/devices.js';
 import { DeviceData, AlarmSnapshot } from './types/data.js';
@@ -33,6 +34,7 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
   public readonly Characteristic: typeof Characteristic;
 
   public readonly accessories: Map<string, PlatformAccessory> = new Map();
+  private readonly accessoriesToResave: PlatformAccessory[] = [];
   public readonly discoveredCacheUUIDs: string[] = [];
   private readonly motionSensors: Map<string, CameraMotionSensor[]> = new Map();
   private mqttClient: EzvizMqttClient | null = null;
@@ -65,6 +67,9 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
    * Handles authentication and device discovery
    */
   async didFinishLaunching(): Promise<void> {
+    if (this.accessoriesToResave.length) {
+      this.api.updatePlatformAccessories(this.accessoriesToResave.splice(0));
+    }
     if (this.config.cameras?.length) {
       void checkFfmpegAvailability(this.log);
     }
@@ -179,6 +184,11 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
   configureAccessory(accessory: PlatformAccessory) {
     this.log.info('Loading accessory from cache:', accessory.displayName);
     this.accessories.set(accessory.UUID, accessory);
+    // Older versions saved the camera's settings, verification code included, in the cache.
+    if (accessory.context?.device?.HBConfig) {
+      delete accessory.context.device.HBConfig;
+      this.accessoriesToResave.push(accessory);
+    }
   }
 
   /**
@@ -199,7 +209,7 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
       if (!config || this.cameraConfigErrors(config) || wasDual !== Boolean(config.dualCamera)) {
         continue; // discovery decides what to do with it
       }
-      device.HBConfig = config;
+      setDeviceConfig(device, config);
       const camera = this.createAccessory(ezvizAPI, accessory, device.Type);
       if (camera instanceof IPCamera) {
         this.cameras.set(device.Serial, camera);
@@ -617,10 +627,9 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
             P2P: devicesResponse.P2P[device.deviceSerial],
             ResourceInfo: devicesResponse.resourceInfos.find((resource) => resource.deviceSerial === device.deviceSerial),
             DeviceInfo: deviceData,
-            HBConfig: deviceConfig,
           } as DeviceData;
 
-          devices.push(data);
+          devices.push(setDeviceConfig(data, deviceConfig));
         }
       } else {
         const data = {
@@ -635,10 +644,9 @@ export class EZVIZPlatform implements DynamicPlatformPlugin {
           P2P: devicesResponse.P2P[device.deviceSerial],
           ResourceInfo: devicesResponse.resourceInfos.find((resource) => resource.deviceSerial === device.deviceSerial),
           DeviceInfo: device,
-          HBConfig: deviceConfig,
         } as DeviceData;
 
-        devices.push(data);
+        devices.push(setDeviceConfig(data, deviceConfig));
       }
     };
 

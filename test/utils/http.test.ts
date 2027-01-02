@@ -67,6 +67,38 @@ describe('httpRequest', () => {
     expect([slow, refused, dropped].map(isRetryableError)).toEqual([true, true, true]);
   });
 
+  test('gives up on an answer over the size limit', async () => {
+    answer = (_request, _body, response) => response.end(Buffer.alloc(2000));
+    expect((await httpRequest<Buffer>({ url, responseType: 'buffer', maxBytes: 2000 })).data).toHaveLength(2000);
+    expect((await failure(httpRequest({ url, maxBytes: 1999 })))?.message).toMatch(/larger than 1999 bytes/);
+  });
+
+  describe('with httpsOnly', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test('never contacts an address without HTTPS', async () => {
+      const fetched = jest.spyOn(globalThis, 'fetch');
+      expect((await failure(httpRequest({ url, httpsOnly: true })))?.message).toMatch(/without HTTPS/);
+      expect(fetched).not.toHaveBeenCalled();
+    });
+
+    test('follows redirects, but not to an address without HTTPS', async () => {
+      const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
+      const fetched = jest.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(redirect('/moved'))
+        .mockResolvedValueOnce(new Response('{"ok":true}'));
+      expect((await httpRequest({ url: 'https://pic.example/a', httpsOnly: true })).data).toEqual({ ok: true });
+      expect(String(fetched.mock.calls[1][0])).toBe('https://pic.example/moved');
+
+      fetched.mockReset().mockResolvedValueOnce(redirect(url));
+      expect((await failure(httpRequest({ url: 'https://pic.example/a', httpsOnly: true })))?.message).toMatch(/without HTTPS/);
+      expect(fetched).toHaveBeenCalledTimes(1);
+
+      fetched.mockReset().mockImplementation(async () => redirect('/again'));
+      expect((await failure(httpRequest({ url: 'https://pic.example/a', httpsOnly: true })))?.message).toMatch(/Too many redirects/);
+    });
+  });
+
   test('errors never carry the session or password sent', async () => {
     answer = (_request, _body, response) => response.writeHead(500).end();
     const request = { method: 'POST' as const, headers: { sessionId: 's3cr3t' }, data: 'password=s3cr3t' };

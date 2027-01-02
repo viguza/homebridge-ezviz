@@ -15,6 +15,8 @@ export const MQTT_APP_SECRET = '17454517-cc1c-42b3-a845-99b4a15dd3e6';
 export const MQTT_PORT = 1882;
 export const RUSSIA_AREA_ID = 114;
 export const RUSSIA_DOMAIN = 'apiirus.ezvizru.com';
+// Where EZVIZ's own servers live, in every region.
+export const EZVIZ_HOST_SUFFIXES = ['ezvizlife.com', 'ezvizru.com', 'ezviz.com', 'ys7.com'];
 export const DEFAULT_GROUP_ID = -1;
 
 // Requests made on a HomeKit read path must fail fast: hap-nodejs warns after 3s

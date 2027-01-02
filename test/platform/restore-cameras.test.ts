@@ -21,10 +21,12 @@ const created = IPCamera as unknown as jest.Mock;
 function build(camera: object | null = {}) {
   const log = { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const unregister = jest.fn();
+  const update = jest.fn();
   const api = {
     hap: { Service: {}, Characteristic: {}, uuid: { generate: (input: string) => input } },
     on: jest.fn(),
     unregisterPlatformAccessories: unregister,
+    updatePlatformAccessories: update,
   } as unknown as API;
   const cameras = camera ? [{ serial: 'A', username: 'admin', code: 'NEWCODE', ...camera }] : [];
   const platform = new EZVIZPlatform(log as unknown as Logging, {
@@ -41,7 +43,7 @@ function build(camera: object | null = {}) {
     },
   };
   platform.configureAccessory(accessory as never);
-  return { platform, accessory, unregister };
+  return { platform, accessory, unregister, update };
 }
 
 const listing = (serials: string[], localIp: string) => ({
@@ -64,6 +66,18 @@ describe('cached cameras', () => {
     // Homebridge goes on to publish as soon as the call returns.
     expect(created).toHaveBeenCalledTimes(1);
     expect(accessory.context.device.HBConfig.code).toBe('NEWCODE');
+  });
+
+  test('never have their verification code saved, and lose the one an older version saved', () => {
+    const { platform, accessory, update } = build();
+    void platform.didFinishLaunching();
+    expect(update).toHaveBeenCalledWith([accessory]);
+    expect(JSON.stringify(accessory.context)).not.toMatch(/OLDCODE|NEWCODE/);
+
+    // Also when the camera is no longer in the config.
+    const removed = build(null);
+    void removed.platform.didFinishLaunching();
+    expect(JSON.stringify(removed.accessory.context)).not.toContain('OLDCODE');
   });
 
   test.each([
