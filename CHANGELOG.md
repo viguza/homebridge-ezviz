@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.4] - 2027-01-01
+
 ### Security
 - Invalid network packets received during a live view are now ignored, and so are packets from any device other than the one watching
 - Alarm pictures are only downloaded over HTTPS, and the address in a push alert is only used if it's one of EZVIZ's. Otherwise the plugin asks EZVIZ for the picture
