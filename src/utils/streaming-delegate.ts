@@ -33,6 +33,7 @@ import { HksvPrebuffer } from './hksv-prebuffer.js';
 // representative of what the camera would show right now.
 const ALARM_SNAPSHOT_MAX_AGE_MS = 20_000;
 const ALARM_SNAPSHOT_FETCH_TIMEOUT_MS = 3_000;
+const ALARM_SNAPSHOT_MAX_BYTES = 10 * 1024 * 1024;
 
 type SessionInfo = {
   address: string; // address of the HAP controller
@@ -165,6 +166,8 @@ export class StreamingDelegate implements CameraStreamingDelegate {
         url: cached.url,
         responseType: 'buffer',
         timeout: ALARM_SNAPSHOT_FETCH_TIMEOUT_MS,
+        httpsOnly: true,
+        maxBytes: ALARM_SNAPSHOT_MAX_BYTES,
       });
       // With "Video & Picture Encryption" on, alarm pictures are encrypted: serving them as-is
       // gives HomeKit an unreadable image. Decrypt with the camera's verification code, and only
@@ -322,7 +325,7 @@ export class StreamingDelegate implements CameraStreamingDelegate {
       audioPort: audioPort,
       returnAudioPort: returnAudioPort,
       twoWayAudioPort: twoWayAudioPort,
-      rtpSplitter: new RtpSplitter(audioServerPort, returnAudioPort, twoWayAudioPort),
+      rtpSplitter: new RtpSplitter(audioServerPort, returnAudioPort, twoWayAudioPort, targetAddress),
       audioCryptoSuite: audioCryptoSuite,
       audioSRTP: Buffer.concat([audioSrtpKey, audioSrtpSalt]),
       audioSSRC: audioSSRC,

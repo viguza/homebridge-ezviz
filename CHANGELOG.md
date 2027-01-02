@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Invalid network packets received during a live view are now ignored, and so are packets from any device other than the one watching
+- Alarm pictures are only downloaded over HTTPS, and the address in a push alert is only used if it's one of EZVIZ's. Otherwise the plugin asks EZVIZ for the picture
+- Camera verification codes are no longer saved in Homebridge's accessory cache, and those saved by older versions are removed
+- Debug logs no longer include the EZVIZ username, session or push details, or live view encryption keys
+
 ## [2.4.3] - 2026-12-30
 
 ### Changed

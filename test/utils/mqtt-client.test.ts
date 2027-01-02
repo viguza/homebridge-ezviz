@@ -5,7 +5,7 @@ import { EventEmitter } from 'events';
 import { httpRequest } from '../../src/utils/http';
 import mqtt from 'mqtt';
 import type { Logging } from 'homebridge';
-import { decodeMqttPayload, EzvizMqttClient } from '../../src/utils/mqtt-client';
+import { decodeMqttPayload, EzvizMqttClient, trustedPictureUrl } from '../../src/utils/mqtt-client';
 
 /**
  * EZVIZ's `ext` field is a comma-separated string whose fields are positional
@@ -106,5 +106,52 @@ describe('EzvizMqttClient connection logging', () => {
     expect(log.info).toHaveBeenCalledWith('MQTT reconnected (broker kept session: yes)');
 
     client.stop();
+  });
+});
+
+describe('EzvizMqttClient messages', () => {
+  async function connected() {
+    (httpRequest as jest.Mock).mockReset()
+      .mockResolvedValueOnce({ data: { status: 200, data: { clientId: 'client-s3cr3t' } } })
+      .mockResolvedValue({ data: { status: 200, ticket: 'ticket-s3cr3t' } });
+    const socket = Object.assign(new EventEmitter(), { subscribe: jest.fn(), end: jest.fn() });
+    (mqtt.connect as jest.Mock).mockReturnValue(socket);
+    const log = { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const onMessage = jest.fn();
+    const client = new EzvizMqttClient('push.example', 'session-s3cr3t', 'user-s3cr3t', onMessage, log as unknown as Logging, 'id-s3cr3t');
+    await client.connect();
+    const push = (payload: string) => socket.emit('message', 'topic', Buffer.from(payload));
+    return { client, log, onMessage, push };
+  }
+
+  test('an alert with a picture from elsewhere still counts, without the picture', async () => {
+    const { client, onMessage, push } = await connected();
+    push(JSON.stringify({ ext: '1,0,SER1,1,1,http://192.168.1.1/reboot' }));
+    push(JSON.stringify({ ext: '1,0,SER1,1,1,https://ieu.ezvizlife.com/pic?id=1' }));
+    expect(onMessage.mock.calls).toEqual([['SER1', undefined], ['SER1', 'https://ieu.ezvizlife.com/pic?id=1']]);
+    client.stop();
+  });
+
+  test('the log never has the session or the contents of a message', async () => {
+    const { client, log, push } = await connected();
+    push('not json s3cr3t');
+    push(JSON.stringify({ ext: '1,0,,1,1,https://ieu.ezvizlife.com/s3cr3t' }));
+    const logged = Object.values(log).flatMap((fn) => fn.mock.calls.flat().map(String)).join('\n');
+    expect(logged).toContain('MQTT');
+    expect(logged).not.toContain('s3cr3t');
+    client.stop();
+  });
+});
+
+describe('trustedPictureUrl', () => {
+  test.each(['https://ezvizlife.com/a', 'https://ieu.ezvizlife.com/a?b=c', 'https://img.ys7.com/a'])('accepts %s', (url) => {
+    expect(trustedPictureUrl(url)).toBe(url);
+  });
+
+  test.each([
+    'http://ieu.ezvizlife.com/a', 'https://notezvizlife.com/a', 'https://ezvizlife.com.evil.example/a',
+    'https://ezvizlife.com@evil.example/a', 'https://192.168.1.1/a', 'not a url', '', undefined, 7,
+  ])('rejects %s', (url) => {
+    expect(trustedPictureUrl(url)).toBeUndefined();
   });
 });

@@ -1,7 +1,7 @@
 import mqtt, { MqttClient } from 'mqtt';
 import { httpRequest } from './http.js';
 import { Logging } from 'homebridge';
-import { MQTT_APP_KEY, MQTT_APP_SECRET, MQTT_PORT } from '../api/ezviz-constants.js';
+import { EZVIZ_HOST_SUFFIXES, MQTT_APP_KEY, MQTT_APP_SECRET, MQTT_PORT } from '../api/ezviz-constants.js';
 
 // Field order of the comma-separated "ext" payload from EZVIZ MQTT messages
 const EXT_FIELD_NAMES = [
@@ -19,6 +19,21 @@ const EXT_INT_FIELDS = new Set([
 ]);
 
 export type MqttMessageCallback = (deviceSerial: string, pictureUrl?: string) => void;
+
+/**
+ * The picture address in a push, if it's one of EZVIZ's own over HTTPS. Pushes arrive over
+ * an unencrypted connection, so one could be forged to make the plugin open any address, or
+ * show any picture. Without one the plugin asks EZVIZ's API for it instead.
+ */
+export function trustedPictureUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !URL.canParse(value)) {
+    return undefined;
+  }
+  const { protocol, hostname, username, password } = new URL(value);
+  const trusted = protocol === 'https:' && !username && !password
+    && EZVIZ_HOST_SUFFIXES.some((suffix) => hostname === suffix || hostname.endsWith(`.${suffix}`));
+  return trusted ? value : undefined;
+}
 
 /**
  * Decodes a raw EZVIZ MQTT payload. `ext` normally arrives as a comma-separated string
@@ -49,13 +64,11 @@ export function decodeMqttPayload(payload: Buffer): Record<string, unknown> {
 interface PushResponse {
   status?: number;
   data?: { clientId?: string };
-  ticket?: string;
 }
 
 export class EzvizMqttClient {
   private mqttClient: MqttClient | null = null;
   private clientId: string | null = null;
-  private ticket: string | null = null;
   private readonly topic = `${MQTT_APP_KEY}/#`;
   private onMessage: MqttMessageCallback;
 
@@ -100,15 +113,14 @@ export class EzvizMqttClient {
       }).toString(),
       headers: { 'Authorization': `Basic ${auth}`, 'Content-Type': 'application/x-www-form-urlencoded' },
     });
-    this.log.debug('MQTT register response:', JSON.stringify(response.data));
+    this.log.debug(`MQTT register response: status=${response.data?.status}`);
     if (response.data?.status !== 200) {
-      throw new Error(`MQTT registration failed: ${JSON.stringify(response.data)}`);
+      throw new Error(`MQTT registration failed (status ${response.data?.status})`);
     }
     return response.data.data?.clientId as string;
   }
 
   private async startPush(): Promise<void> {
-    this.log.debug(`MQTT startPush: clientId=${this.clientId} username=${this.username} sessionId=${this.sessionId?.slice(0, 8)}...`);
     const response = await httpRequest<PushResponse>({
       method: 'POST',
       url: `https://${this.pushAddr}/api/push/start`,
@@ -122,12 +134,10 @@ export class EzvizMqttClient {
       }).toString(),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     });
-    this.log.debug('MQTT startPush response:', JSON.stringify(response.data));
+    this.log.debug(`MQTT startPush response: status=${response.data?.status}`);
     if (response.data?.status !== 200) {
-      throw new Error(`MQTT push start failed: ${JSON.stringify(response.data)}`);
+      throw new Error(`MQTT push start failed (status ${response.data?.status})`);
     }
-    this.ticket = response.data.ticket as string ?? null;
-    this.log.debug(`MQTT push started (clientId: ${this.clientId} ticket: ${this.ticket})`);
   }
 
   private async stopPush(): Promise<void> {
@@ -189,7 +199,7 @@ export class EzvizMqttClient {
         const ext = decoded.ext as Record<string, unknown>;
         const serial = ext?.device_serial as string;
         if (!serial) {
-          this.log.debug('MQTT message: no device_serial, raw ext:', JSON.stringify(decoded.ext));
+          this.log.debug('MQTT message: no device_serial, ignoring');
           return;
         }
         // ext.time (field index 1) is an EZVIZ internal code, not a Unix timestamp.
@@ -199,10 +209,10 @@ export class EzvizMqttClient {
           ? rawMsgId
           : serial;
         this.log.debug(`MQTT message: serial=${serial} alert_type_code=${ext?.alert_type_code} msgId=${msgId}`);
-        const pictureUrl = ext?.default_pic_url;
-        this.onMessage(serial, typeof pictureUrl === 'string' && /^https?:\/\//.test(pictureUrl) ? pictureUrl : undefined);
+        this.onMessage(serial, trustedPictureUrl(ext?.default_pic_url));
       } catch (err) {
-        this.log.debug('MQTT message decode error:', err, 'raw:', payload.toString('utf-8').slice(0, 200));
+        // Not the error itself: JSON.parse's quotes the message, which has picture addresses.
+        this.log.debug(`MQTT message could not be read (${(err as Error).name})`);
       }
     });
 

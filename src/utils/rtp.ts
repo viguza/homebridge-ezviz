@@ -1,8 +1,11 @@
 import { createSocket } from 'dgram';
+import { isIPv4 } from 'net';
 
 // Ports are free again until ffmpeg opens them, so remember the ones just handed out:
 // another live view starting at the same time must not get them too.
 const RECENT_PORT_MS = 30_000;
+// The shortest valid packet: an RTCP one with just its header and sender.
+const MIN_PACKET_BYTES = 8;
 const recentPorts = new Map<number, number>();
 
 /** Opens a UDP port for a moment and returns its number, or null if it's taken. 0 picks a free one. */
@@ -32,7 +35,11 @@ function isRtpMessage(message: Buffer): boolean {
 export class RtpSplitter {
   public readonly socket = createSocket('udp4');
 
-  constructor(serverPort: number, audioRTCPPort: number, returnAudioPort: number) {
+  /**
+   * @param controllerAddress - The only address packets are accepted from. The port is open
+   *   to the whole network while a live view is.
+   */
+  constructor(serverPort: number, audioRTCPPort: number, returnAudioPort: number, controllerAddress?: string) {
     // emits when any error occurs
     const socket = this.socket;
     socket.on('error', (error) => {
@@ -41,7 +48,14 @@ export class RtpSplitter {
     });
 
     // emits on new datagram msg
-    socket.on('message', (msg) => {
+    socket.on('message', (msg, sender) => {
+      // An exception in here would take all of Homebridge down.
+      if (msg.length < MIN_PACKET_BYTES) {
+        return;
+      }
+      if (controllerAddress && isIPv4(controllerAddress) && sender.address !== controllerAddress) {
+        return;
+      }
       if (isRtpMessage(msg)) {
         if (msg.length > 50) {
           socket.send(msg, returnAudioPort, 'localhost');

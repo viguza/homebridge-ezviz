@@ -23,6 +23,11 @@ describe('redactCredentials', () => {
     expect(result).toBe('-i rtsp://***:***@1.2.3.4/x -f mjpeg');
   });
 
+  test('masks live view encryption keys', () => {
+    expect(redactCredentials('-srtp_out_suite AES_CM_128 -srtp_out_params c2VjcmV0+/== srtp://10.0.0.2:5000'))
+      .toBe('-srtp_out_suite AES_CM_128 -srtp_out_params *** srtp://10.0.0.2:5000');
+  });
+
   test('leaves a URL with no embedded credentials unchanged', () => {
     const url = 'rtsp://192.168.1.172:554/Streaming/Channels/1/';
     expect(redactCredentials(url)).toBe(url);

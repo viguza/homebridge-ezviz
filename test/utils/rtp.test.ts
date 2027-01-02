@@ -1,5 +1,5 @@
 import { createSocket, Socket } from 'dgram';
-import { reservePorts } from '../../src/utils/rtp';
+import { reservePorts, RtpSplitter } from '../../src/utils/rtp';
 
 describe('reservePorts', () => {
   test('returns consecutive ports that can be opened', async () => {
@@ -16,5 +16,43 @@ describe('reservePorts', () => {
   test('never gives two live views starting together the same port', async () => {
     const ports = (await Promise.all(Array.from({ length: 60 }, (_, i) => reservePorts(1 + i % 2)))).flat();
     expect(new Set(ports).size).toBe(ports.length);
+  });
+});
+
+describe('RtpSplitter', () => {
+  const open = () => new Promise<Socket>((resolve) => {
+    const socket = createSocket('udp4');
+    socket.bind(0, '127.0.0.1', () => resolve(socket));
+  });
+
+  /** Sends packets to a splitter, and returns what it passed on to ffmpeg's RTCP port. */
+  async function passedOn(controllerAddress: string | undefined, packets: Buffer[]): Promise<Buffer[]> {
+    const [port] = await reservePorts();
+    const [rtcp, audio, sender] = await Promise.all([open(), open(), open()]);
+    const received: Buffer[] = [];
+    rtcp.on('message', (message) => received.push(message));
+    const splitter = new RtpSplitter(port, rtcp.address().port, audio.address().port, controllerAddress);
+    await new Promise<void>((resolve) => splitter.socket.once('listening', () => resolve()));
+    for (const packet of packets) {
+      await new Promise((resolve) => sender.send(packet, port, '127.0.0.1', resolve));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    splitter.close();
+    [rtcp, audio, sender].forEach((socket) => socket.close());
+    return received;
+  }
+
+  const report = Buffer.from([0x81, 0xc9, 0, 1, 0, 0, 0, 1]);
+
+  test('ignores packets too short to be valid, and keeps working', async () => {
+    expect(await passedOn('127.0.0.1', [Buffer.alloc(0), Buffer.from([0x80]), report])).toEqual([report]);
+  });
+
+  test('ignores packets from anyone but the controller', async () => {
+    expect(await passedOn('10.0.0.2', [report])).toEqual([]);
+  });
+
+  test('accepts any sender when the controller uses IPv6', async () => {
+    expect(await passedOn('fe80::1', [report])).toEqual([report]);
   });
 });

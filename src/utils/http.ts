@@ -8,6 +8,10 @@ export interface HttpRequest {
   data?: string;
   timeout?: number;
   responseType?: 'json' | 'buffer';
+  /** Refuse anything but HTTPS, also when redirected. For addresses that come from elsewhere. */
+  httpsOnly?: boolean;
+  /** Give up on answers larger than this. */
+  maxBytes?: number;
 }
 
 export interface HttpResponse<T> {
@@ -16,6 +20,7 @@ export interface HttpResponse<T> {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_REDIRECTS = 3;
 
 /**
  * A request that got no answer, or one with an error status. These end up in users' logs,
@@ -49,8 +54,42 @@ function parseJson(text: string): unknown {
   }
 }
 
+/** Like fetch, but checks the address of every redirect before following it. */
+async function fetchHttpsOnly(url: string, options: RequestInit): Promise<Response> {
+  let target = new URL(url);
+  for (let redirects = 0; ; redirects++) {
+    if (target.protocol !== 'https:') {
+      throw new HttpError(`Refused to use ${target.host} without HTTPS`);
+    }
+    const response = await fetch(target, { ...options, redirect: 'manual' });
+    const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
+    if (!location) {
+      return response;
+    }
+    await response.body?.cancel();
+    if (redirects >= MAX_REDIRECTS) {
+      throw new HttpError(`Too many redirects from ${target.host}`);
+    }
+    target = new URL(location, target);
+  }
+}
+
+async function readBody(response: Response, maxBytes: number): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  // Node's streams can be iterated, but TypeScript's web types don't say so.
+  for await (const chunk of (response.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
+    received += chunk.length;
+    if (received > maxBytes) {
+      throw new HttpError(`The answer is larger than ${maxBytes} bytes`);
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 export async function httpRequest<T>(request: HttpRequest): Promise<HttpResponse<T>> {
-  const { method = 'GET', url, data, timeout = DEFAULT_TIMEOUT_MS, responseType = 'json' } = request;
+  const { method = 'GET', url, data, timeout = DEFAULT_TIMEOUT_MS, responseType = 'json', httpsOnly, maxBytes = Infinity } = request;
   const { host } = new URL(url);
   const headers = Object.entries(request.headers ?? {})
     .filter((header): header is [string, string] => header[1] !== undefined);
@@ -58,11 +97,12 @@ export async function httpRequest<T>(request: HttpRequest): Promise<HttpResponse
   let status: number;
   let body: Buffer;
   try {
-    const response = await fetch(url, { method, headers, body: data, signal: AbortSignal.timeout(timeout) });
+    const options = { method, headers, body: data, signal: AbortSignal.timeout(timeout) };
+    const response = await (httpsOnly ? fetchHttpsOnly(url, options) : fetch(url, options));
     status = response.status;
-    body = Buffer.from(await response.arrayBuffer());
+    body = await readBody(response, maxBytes);
   } catch (error) {
-    throw toHttpError(error, host, timeout);
+    throw error instanceof HttpError ? error : toHttpError(error, host, timeout);
   }
   if (status < 200 || status >= 300) {
     throw new HttpError(`${host} answered with status ${status}`, status);
